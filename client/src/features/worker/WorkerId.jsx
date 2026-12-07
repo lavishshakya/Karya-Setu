@@ -23,10 +23,22 @@ import { PageHeader } from '@/components/ui/Misc'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
 import { workerProfile } from '@/data/workers'
+import { isMockMode } from '@/lib/api'
 import { cn, downloadUrl, formatDate } from '@/lib/utils'
 
-function CardFront({ name, className }) {
-  const p = workerProfile
+function CardFront({ user, className }) {
+  const p = isMockMode
+    ? workerProfile
+    : {
+        ...workerProfile,
+        name: user.name,
+        primarySkill: user.primarySkill || user.skill || 'Worker',
+        experience: user.experience ?? 0,
+        district: user.district || 'Jaipur',
+        workerId: user.workerId || workerProfile.workerId,
+        verified: Boolean(user.verified),
+        skills: [{ name: user.primarySkill || user.skill || 'Worker', level: 50 }],
+      }
   return (
     <div
       className={cn(
@@ -49,9 +61,11 @@ function CardFront({ name, className }) {
             <p className="text-sm font-extrabold">Karya Setu</p>
             <p className="text-[10px] font-semibold text-white/70">श्रमिक पहचान पत्र · Worker ID</p>
           </div>
-          <span className="ml-auto flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-300/40">
-            <BadgeCheck size={12} /> VERIFIED
-          </span>
+          {p.verified && (
+            <span className="ml-auto flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-300/40">
+              <BadgeCheck size={12} /> VERIFIED
+            </span>
+          )}
         </div>
         <div className="mt-4 flex items-center gap-3 sm:mt-5">
           <span
@@ -71,9 +85,9 @@ function CardFront({ name, className }) {
           </div>
         </div>
         <div className="mt-auto flex items-end gap-4">
-          <Avatar name={name} size={72} className="rounded-2xl ring-4 ring-white/20" />
+          <Avatar name={user.name} size={72} className="rounded-2xl ring-4 ring-white/20" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xl font-extrabold">{name}</p>
+            <p className="truncate text-xl font-extrabold">{user.name}</p>
             <p className="text-sm text-white/80">
               {p.primarySkill} · {p.experience} yrs · {p.district}
             </p>
@@ -136,10 +150,11 @@ export default function WorkerId() {
   const toast = useToast()
   const [flipped, setFlipped] = useState(false)
   const qrCanvas = useRef(null)
-  const verifyUrl = `${window.location.origin}/verify/${workerProfile.workerId}`
+  const activeWorkerId = isMockMode ? workerProfile.workerId : (user.workerId || workerProfile.workerId)
+  const verifyUrl = `${window.location.origin}/verify/${activeWorkerId}`
 
   const downloadQr = () => {
-    downloadUrl(qrCanvas.current.toDataURL('image/png'), `${workerProfile.workerId}-qr.png`)
+    downloadUrl(qrCanvas.current.toDataURL('image/png'), `${activeWorkerId}-qr.png`)
     toast({ title: 'QR code downloaded', description: 'Print it or share it on WhatsApp.' })
   }
 
@@ -178,7 +193,7 @@ export default function WorkerId() {
       {/* Print layout: both faces, flat. */}
       <div className="hidden gap-6 print:flex print:flex-col">
         <div className="aspect-[1.586] w-[86mm]">
-          <CardFront name={user.name} className="shadow-none" />
+          <CardFront user={user} className="shadow-none" />
         </div>
         <div className="aspect-[1.586] w-[86mm]">
           <CardBack verifyUrl={verifyUrl} className="shadow-none" />
@@ -200,7 +215,7 @@ export default function WorkerId() {
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setFlipped((f) => !f)}
             >
               <div className="absolute inset-0 [backface-visibility:hidden]">
-                <CardFront name={user.name} />
+                <CardFront user={user} />
               </div>
               <div className="absolute inset-0 [transform:rotateY(180deg)] [backface-visibility:hidden]">
                 <CardBack verifyUrl={verifyUrl} />

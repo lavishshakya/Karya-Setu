@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -22,6 +22,7 @@ import { useLang } from '@/context/LanguageContext'
 import { useToast } from '@/context/ToastContext'
 import { JOB_CATEGORIES } from '@/data/jobs'
 import { DISTRICT_FACTOR } from '@/features/ai/engine/wage'
+import { api, isMockMode } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const ACCOUNT_TYPES = [
@@ -120,38 +121,114 @@ export default function Register() {
   })
   const [errors, setErrors] = useState({})
   const [otp, setOtp] = useState(Array(6).fill(''))
+  const [otpCooldown, setOtpCooldown] = useState(0)
+  const [otpSending, setOtpSending] = useState(false)
+  const [otpProof, setOtpProof] = useState(null)
+  const [otpError, setOtpError] = useState('')
   const [loading, setLoading] = useState(false)
 
   const isWorker = type === 'worker'
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
+  const set = (key) => (e) => {
+    const val = e.target.value
+    setForm((f) => ({ ...f, [key]: val }))
+    if (key === 'phone') {
+      setOtpProof(null)
+      setOtp(Array(6).fill(''))
+    }
+  }
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return undefined
+    const timer = setTimeout(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [otpCooldown])
 
   const validate = () => {
     const next = {}
     if (form.name.trim().length < 3) next.name = 'Enter your full name'
     if (!/^[6-9]\d{9}$/.test(form.phone.replace(/\s/g, ''))) next.phone = 'Enter a valid 10-digit mobile number'
     if (!isWorker && form.company.trim().length < 2) next.company = 'Enter your company or firm name'
-    if (form.password.length < 6) next.password = 'Use at least 6 characters'
+    if (form.password.length < 12) next.password = 'Use at least 12 characters (passphrases welcome)'
+    else if (new TextEncoder().encode(form.password).length > 72) {
+      next.password = 'Password must be 72 bytes or fewer'
+    }
     setErrors(next)
     return Object.keys(next).length === 0
   }
 
+  const requestCode = async (advanceStep = false) => {
+    setOtpError('')
+    setErrors((e) => ({ ...e, form: undefined }))
+    if (isMockMode) {
+      if (advanceStep) setStep(2)
+      return
+    }
+    setOtpSending(true)
+    try {
+      const res = await api('/auth/otp/request', {
+        method: 'POST',
+        body: { phone: form.phone.trim(), purpose: 'register' },
+        allowRefresh: false,
+      })
+      setOtpProof(null)
+      setOtp(Array(6).fill(''))
+      setOtpCooldown(res?.resendAfterSeconds ?? 30)
+      if (advanceStep) setStep(2)
+      else toast({ title: 'OTP sent', description: `Sent to +91 ${form.phone.trim()}` })
+    } catch (err) {
+      const msg = err.message || 'Could not send OTP. Please try again.'
+      if (advanceStep) setErrors((e) => ({ ...e, phone: msg }))
+      else setOtpError(msg)
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
   const finish = async () => {
-    if (otp.join('').length < 6) return
+    const code = otp.join('')
+    if (code.length < 6 && !otpProof) return
+    setOtpError('')
     setLoading(true)
-    const user = await register({
-      role: isWorker ? 'worker' : 'employer',
-      contractor: type === 'contractor',
-      name: form.name.trim(),
-      phone: `+91 ${form.phone}`,
-      district: form.district,
-      ...(isWorker ? { skill: form.skill } : { company: form.company.trim() }),
-    })
-    setLoading(false)
-    toast({
-      title: lang === 'hi' ? 'कार्य सेतु में आपका स्वागत है!' : 'Welcome to Karya Setu!',
-      description: 'Your account is ready.',
-    })
-    navigate(homeFor(user.role), { replace: true })
+    try {
+      let proof = otpProof
+      if (!isMockMode && !proof) {
+        const verified = await api('/auth/otp/verify', {
+          method: 'POST',
+          body: { phone: form.phone.trim(), purpose: 'register', code },
+          allowRefresh: false,
+        })
+        proof = verified.otpProof
+        setOtpProof(proof)
+      }
+
+      const user = await register({
+        role: isWorker ? 'worker' : 'employer',
+        contractor: type === 'contractor',
+        name: form.name.trim(),
+        phone: isMockMode ? `+91 ${form.phone}` : form.phone.trim(),
+        district: form.district,
+        password: form.password,
+        ...(isWorker
+          ? {
+              skill: form.skill,
+              ...(form.experience !== '' ? { experience: Number(form.experience) } : {}),
+            }
+          : {
+              company: form.company.trim(),
+              ...(form.gstin.trim() ? { gstin: form.gstin.trim() } : {}),
+            }),
+        ...(proof ? { otpProof: proof } : {}),
+      })
+      toast({
+        title: lang === 'hi' ? 'कार्य सेतु में आपका स्वागत है!' : 'Welcome to Karya Setu!',
+        description: 'Your account is ready.',
+      })
+      navigate(homeFor(user.role), { replace: true })
+    } catch (err) {
+      setOtpError(err.message || 'Could not create your account. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -216,7 +293,7 @@ export default function Register() {
               noValidate
               onSubmit={(e) => {
                 e.preventDefault()
-                if (validate()) setStep(2)
+                if (validate()) requestCode(true)
               }}
               className="space-y-4"
             >
@@ -276,13 +353,13 @@ export default function Register() {
                   />
                 </Field>
               )}
-              <Field label="Password" required error={errors.password}>
+              <Field label="Password" required error={errors.password} hint="Passphrases are welcome (at least 12 characters).">
                 <Input
                   icon={Lock}
                   type="password"
                   value={form.password}
                   onChange={set('password')}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 12 characters"
                   autoComplete="new-password"
                 />
               </Field>
@@ -295,7 +372,7 @@ export default function Register() {
                 <Button variant="outline" size="lg" icon={ArrowLeft} onClick={() => setStep(0)}>
                   Back
                 </Button>
-                <Button type="submit" size="lg" className="flex-1" iconRight={ArrowRight}>
+                <Button type="submit" size="lg" className="flex-1" loading={otpSending} iconRight={ArrowRight}>
                   Send OTP
                 </Button>
               </div>
@@ -317,17 +394,33 @@ export default function Register() {
                 <OtpInput value={otp} onChange={setOtp} />
               </div>
               <div className="mt-3 flex items-center justify-between text-sm">
-                <button
-                  type="button"
-                  onClick={() => setOtp('123456'.split(''))}
-                  className="font-semibold text-brand-700 hover:underline dark:text-brand-300"
-                >
-                  Demo: auto-fill 123456
-                </button>
+                {isMockMode ? (
+                  <button
+                    type="button"
+                    onClick={() => setOtp('123456'.split(''))}
+                    className="font-semibold text-brand-700 hover:underline dark:text-brand-300"
+                  >
+                    Demo: auto-fill 123456
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || otpSending}
+                    onClick={() => requestCode(false)}
+                    className="font-semibold text-brand-700 hover:underline disabled:opacity-50 dark:text-brand-300"
+                  >
+                    {otpCooldown > 0 ? `Resend OTP in ${otpCooldown}s` : 'Resend OTP'}
+                  </button>
+                )}
                 <span className="flex items-center gap-1 text-muted">
                   <MapPin size={14} /> {form.district}
                 </span>
               </div>
+              {otpError && (
+                <p className="mt-4 rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                  {otpError}
+                </p>
+              )}
               <div className="mt-6 flex gap-3">
                 <Button variant="outline" size="lg" icon={ArrowLeft} onClick={() => setStep(1)}>
                   Back
@@ -336,7 +429,7 @@ export default function Register() {
                   size="lg"
                   className="flex-1"
                   loading={loading}
-                  disabled={otp.join('').length < 6}
+                  disabled={otp.join('').length < 6 && !otpProof}
                   onClick={finish}
                 >
                   Verify & create account

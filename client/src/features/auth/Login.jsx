@@ -17,6 +17,11 @@ const ROLE_OPTIONS = [
   { value: 'panchayat', icon: Landmark },
 ]
 
+const isSafeInternalPath = (from, userRole) => {
+  const base = homeFor(userRole)
+  return typeof from === 'string' && (from === base || from.startsWith(`${base}/`))
+}
+
 export default function Login() {
   const { t } = useLang()
   const { login } = useAuth()
@@ -40,7 +45,7 @@ export default function Login() {
       const user = await login({ role: asRole, ...creds })
       toast({ title: `Welcome, ${user.name.split(' ')[0]}!`, description: t(`portal.${user.role}`) })
       const from = location.state?.from
-      navigate(from?.startsWith(homeFor(user.role)) ? from : homeFor(user.role), { replace: true })
+      navigate(isSafeInternalPath(from, user.role) ? from : homeFor(user.role), { replace: true })
     } catch (err) {
       setError(err.message || 'Could not log in. Please try again.')
     } finally {

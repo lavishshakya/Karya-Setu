@@ -1,8 +1,6 @@
-// Thin fetch client for the Express API (Member 3).
+// Thin fetch client for the Express API.
 //
 // The UI runs on mock data from src/data until VITE_API_URL is set (see .env.example).
-// To wire a screen to the backend, replace its mock import with an `api()` call, e.g.
-//   const jobs = await api('/jobs?near=26.9,75.8&radius=10')
 
 export const AUTH_STORAGE_KEY = 'ks_auth'
 
@@ -17,7 +15,17 @@ export class ApiError extends Error {
   }
 }
 
-function getToken() {
+let accessToken = null
+let refreshInFlight = null
+let onAuthFailure = null
+
+export function setAccessToken(token) {
+  accessToken = token || null
+}
+
+export function getAccessToken() {
+  if (accessToken) return accessToken
+  if (!isMockMode) return null
   try {
     return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY))?.token ?? null
   } catch {
@@ -25,19 +33,85 @@ function getToken() {
   }
 }
 
-export async function api(path, { method = 'GET', body, headers, ...init } = {}) {
-  const token = getToken()
+export function setAuthFailureHandler(handler) {
+  onAuthFailure = typeof handler === 'function' ? handler : null
+}
+
+async function rawFetch(path, { method = 'GET', body, headers, skipAuth = false, ...init } = {}) {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData
+  const token = skipAuth ? null : getAccessToken()
+
+  const requestHeaders = {
+    ...(body !== undefined && !isFormData && { 'Content-Type': 'application/json' }),
+    ...(token && { Authorization: `Bearer ${token}` }),
+    ...headers,
+  }
+
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
-    headers: {
-      ...(body !== undefined && { 'Content-Type': 'application/json' }),
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...headers,
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'include',
+    headers: requestHeaders,
+    body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     ...init,
   })
+
   const data = res.status === 204 ? null : await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(data?.message ?? res.statusText, res.status, data)
+  return { res, data }
+}
+
+export async function refreshAccessSession() {
+  if (isMockMode) return null
+  if (!refreshInFlight) {
+    refreshInFlight = rawFetch('/auth/refresh', { method: 'POST', skipAuth: true })
+      .then(({ res, data }) => {
+        if (!res.ok || !data?.token) {
+          setAccessToken(null)
+          throw new ApiError(data?.message ?? res.statusText, res.status, data)
+        }
+        setAccessToken(data.token)
+        return data
+      })
+      .finally(() => {
+        refreshInFlight = null
+      })
+  }
+  return refreshInFlight
+}
+
+const NO_REFRESH_PREFIXES = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout', '/auth/otp/']
+
+export async function api(path, options = {}) {
+  const { allowRefresh = true, ...fetchOptions } = options
+  const { res, data } = await rawFetch(path, fetchOptions)
+
+  if (
+    res.status === 401 &&
+    !isMockMode &&
+    allowRefresh &&
+    !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix))
+  ) {
+    try {
+      await refreshAccessSession()
+      const retry = await rawFetch(path, fetchOptions)
+      if (!retry.res.ok) {
+        if (retry.res.status === 401) {
+          setAccessToken(null)
+          onAuthFailure?.()
+        }
+        throw new ApiError(retry.data?.message ?? retry.res.statusText, retry.res.status, retry.data)
+      }
+      return retry.data
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAccessToken(null)
+        onAuthFailure?.()
+      }
+      throw err
+    }
+  }
+
+  if (!res.ok) {
+    throw new ApiError(data?.message ?? res.statusText, res.status, data)
+  }
   return data
 }
