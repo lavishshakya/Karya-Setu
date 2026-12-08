@@ -102,6 +102,7 @@ export const navigation = {
           item('/admin/users', 'nav.users', UsersRound),
           item('/admin/fraud', 'nav.fraud', ShieldAlert, { badge: 3, ai: true }),
           item('/admin/disputes', 'nav.disputes', Gavel),
+          item('/admin/payments', 'nav.payments', Wallet),
         ],
       },
       { label: 'nav.insights', items: [item('/admin/analytics', 'nav.analytics', ChartColumn)] },

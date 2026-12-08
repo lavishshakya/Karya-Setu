@@ -5,6 +5,7 @@ import { loadConfig } from '../config/env.js'
 import { EmployerProfile } from '../models/EmployerProfile.js'
 import { User } from '../models/User.js'
 import { WorkerProfile } from '../models/WorkerProfile.js'
+import { seedDemoData } from './demoData.js'
 
 function resolveSeedPassword(envValue) {
   if (envValue && envValue.length >= 12) return { password: envValue, generated: false }
@@ -121,11 +122,27 @@ async function run() {
     })
   }
 
+  const demo = await seedDemoData({
+    config,
+    users: {
+      admin: adminRes.user,
+      panchayat: panchayatRes.user,
+      worker: workerRes.user,
+      employer: employerRes.user,
+    },
+    password: demoPass.password,
+  })
+
   console.info('Dev seed completed:')
   console.info(`- Admin (${adminRes.created ? 'created' : 'exists'}): +919000000001${adminRes.created && adminPass.generated ? ` / password: ${adminPass.password}` : ''}`)
   console.info(`- Panchayat (${panchayatRes.created ? 'created' : 'exists'}): +919000000002${panchayatRes.created && panchayatPass.generated ? ` / password: ${panchayatPass.password}` : ''}`)
   console.info(`- Worker (${workerRes.created ? 'created' : 'exists'}): +919829041212${workerRes.created && demoPass.generated ? ` / password: ${demoPass.password}` : ''}`)
   console.info(`- Employer (${employerRes.created ? 'created' : 'exists'}): +919414022871${employerRes.created && demoPass.generated ? ` / password: ${demoPass.password}` : ''}`)
+
+  for (const [role, name, phone] of demo.extraAccounts) {
+    console.info(`- ${role} ${name}: ${phone} (same password as the demo worker/employer)`)
+  }
+  if (demo.summary.length) console.info(`- Demo data: ${demo.summary.join(', ')}`)
 
   await disconnectDb()
 }

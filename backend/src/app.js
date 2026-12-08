@@ -4,7 +4,11 @@ import express from 'express'
 import helmet from 'helmet'
 import mongoose from 'mongoose'
 import { createAuthMiddleware } from './middleware/auth.js'
+import { createAdminRouter } from './routes/adminRoutes.js'
 import { createAuthRouter } from './routes/authRoutes.js'
+import { createComplaintRouter } from './routes/complaintRoutes.js'
+import { createPanchayatRouter } from './routes/panchayatRoutes.js'
+import { createPaymentRouter } from './routes/paymentRoutes.js'
 import { createUserRouter } from './routes/userRoutes.js'
 import { createVerifyRouter } from './routes/verifyRoutes.js'
 import { AppError, errorHandler } from './utils/errors.js'
@@ -52,6 +56,10 @@ export function createApp(config) {
   app.use('/api/auth', createAuthRouter(config, auth))
   app.use('/api/users', createUserRouter(config, auth))
   app.use('/api/verify', createVerifyRouter())
+  app.use('/api/payments', createPaymentRouter(config, auth))
+  app.use('/api/complaints', createComplaintRouter(config, auth))
+  app.use('/api/admin', createAdminRouter(config, auth))
+  app.use('/api/panchayat', createPanchayatRouter(config, auth))
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'Requested endpoint was not found.'))

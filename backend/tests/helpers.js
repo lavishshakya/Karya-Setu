@@ -15,6 +15,7 @@ import { clearTestCapturedOtps, getTestCapturedOtp } from '../src/services/otpSe
 export async function createTestHarness(configOverrides = {}) {
   const mongo = await MongoMemoryServer.create()
   const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ks-test-uploads-'))
+  const complaintUploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ks-test-complaints-'))
 
   process.env.NODE_ENV = 'test'
   const config = loadConfig({
@@ -26,6 +27,7 @@ export async function createTestHarness(configOverrides = {}) {
     otpResendCooldownSeconds: 30,
     bcryptCost: 4,
     uploadDir,
+    complaintUploadDir,
     ...configOverrides,
   })
 
@@ -41,6 +43,7 @@ export async function createTestHarness(configOverrides = {}) {
       await disconnectDb()
       await mongo.stop()
       await fs.rm(uploadDir, { recursive: true, force: true })
+      await fs.rm(complaintUploadDir, { recursive: true, force: true })
     },
   }
 }
@@ -77,6 +80,43 @@ export async function createProvisionedUser({ name, phone, email, password, role
     verified: true,
     ...extra,
   })
+}
+
+/** Worker account + profile, provisioned directly (no OTP round-trip). */
+export async function createWorkerAccount({ name, phone, workerId, district = 'Jaipur', config, extra = {} }) {
+  const user = await createProvisionedUser({
+    name,
+    phone,
+    password: 'worker strong passphrase',
+    role: 'worker',
+    extra: { district, verified: false, ...extra },
+    config,
+  })
+  const { WorkerProfile } = await import('../src/models/WorkerProfile.js')
+  const profile = await WorkerProfile.create({ userId: user._id, workerId, primarySkill: 'Mason', district })
+  return { user, profile }
+}
+
+/** Employer account + company profile, provisioned directly. */
+export async function createEmployerAccount({ name, phone, company, district = 'Jaipur', config }) {
+  const user = await createProvisionedUser({
+    name,
+    phone,
+    password: 'employer strong passphrase',
+    role: 'employer',
+    extra: { district, verified: false },
+    config,
+  })
+  const { EmployerProfile } = await import('../src/models/EmployerProfile.js')
+  const profile = await EmployerProfile.create({ userId: user._id, company, district })
+  return { user, profile }
+}
+
+/** Logs in and returns a bearer token. */
+export async function tokenFor(app, phone, password) {
+  const res = await request(app).post('/api/auth/login').send({ identifier: phone, password })
+  if (res.status !== 200) throw new Error(`Login failed (${res.status}): ${JSON.stringify(res.body)}`)
+  return res.body.token
 }
 
 export function signTestJwt(payload, secret, options = {}) {

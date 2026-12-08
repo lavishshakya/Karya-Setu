@@ -115,3 +115,45 @@ export async function api(path, options = {}) {
   }
   return data
 }
+
+/** Appends defined, non-empty params as a query string: withQuery('/x', { a: 1, b: '' }) → '/x?a=1'. */
+export function withQuery(path, params = {}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '' && value !== 'all') query.set(key, String(value))
+  }
+  const qs = query.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
+/** Authenticated download of a private file (documents, complaint evidence) as a Blob. */
+export async function apiBlob(path) {
+  const load = () => {
+    const token = getAccessToken()
+    return fetch(`${BASE_URL}${path}`, {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  }
+  let res = await load()
+  if (res.status === 401 && !isMockMode) {
+    await refreshAccessSession()
+    res = await load()
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new ApiError(data?.message ?? res.statusText, res.status, data)
+  }
+  return res.blob()
+}
+
+/** Opens a private file in a new tab (the object URL is revoked once the tab has loaded it). */
+export async function openPrivateFile(path) {
+  const blob = await apiBlob(path)
+  const url = URL.createObjectURL(blob)
+  window.open(url, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/** Field-level messages from an API validation error: { fieldName: message }. */
+export const fieldErrors = (err) => err?.data?.errors ?? {}
