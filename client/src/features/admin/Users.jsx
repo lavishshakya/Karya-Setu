@@ -27,12 +27,18 @@ import Tabs from '@/components/ui/Tabs'
 import { useToast } from '@/context/ToastContext'
 import { adminUsers, districts } from '@/data/admin'
 import { cn, formatDate, toggleInSet } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LiveUsers from './live/LiveUsers'
 
 const PAGE_SIZE = 8
 
 const riskTone = (risk) => (risk >= 70 ? 'danger' : risk >= 30 ? 'warning' : 'success')
 
 export default function Users() {
+  return isMockMode ? <MockUsers /> : <LiveUsers />
+}
+
+function MockUsers() {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const query = params.get('q') ?? ''

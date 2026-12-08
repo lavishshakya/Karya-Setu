@@ -49,6 +49,8 @@ import {
   registrationTrend,
 } from '@/data/admin'
 import { cn, formatCompact, formatINR, formatNumber, timeAgo } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LiveAdminDashboard from './live/LiveAdminDashboard'
 
 const ACTIVITY_ICONS = {
   fraud: [ShieldAlert, 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300'],
@@ -60,6 +62,10 @@ const ACTIVITY_ICONS = {
 const DISPUTE_ICONS = { good: CircleCheck, warning: Clock, serious: CircleDashed, critical: Flag }
 
 export default function AdminDashboard() {
+  return isMockMode ? <MockAdminDashboard /> : <LiveAdminDashboard />
+}
+
+function MockAdminDashboard() {
   const { t } = useLang()
   const toast = useToast()
   const [queue, setQueue] = useState(() => adminUsers.filter((u) => u.status === 'pending'))

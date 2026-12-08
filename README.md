@@ -7,9 +7,9 @@ The project is a monorepo with two parts:
 | Directory | Stack | Status |
 | --- | --- | --- |
 | [`client/`](client/) | React 19 · Vite · Tailwind CSS v4 · React Router 7 | Working UI, runs on mock data |
-| [`backend/`](backend/) | Express API (planned) | Placeholder |
+| [`backend/`](backend/) | Express · MongoDB (Mongoose) · Zod | Auth, payments, complaints, admin & panchayat APIs |
 
-The frontend is fully usable today: it ships with realistic mock data and demo accounts, so the whole product can be explored without a backend. When the Express API is ready, set `VITE_API_URL` and the UI switches from mock mode to live calls.
+The frontend is fully usable on its own: it ships with realistic mock data and demo accounts, so the whole product can be explored without a backend. Set `VITE_API_URL` and the UI switches from mock mode to live calls for the modules the API already serves (auth, profiles, payments, complaints, admin and panchayat).
 
 ---
 
@@ -58,6 +58,17 @@ npm run dev
 ```
 
 Vite prints a local URL (default `http://localhost:5173`). The app runs on mock data out of the box — **any credentials work at the login screen**; pick a role to enter that portal.
+
+### Run the backend (optional)
+
+```bash
+cd backend
+cp .env.example .env
+npm install
+npm run dev:memory   # API + in-memory MongoDB seeded with demo data
+```
+
+Then set `VITE_API_URL=http://localhost:5000/api` in `client/.env`. API contracts: [`docs/AUTH_CONTRACT.md`](docs/AUTH_CONTRACT.md) and [`docs/PAYMENTS_COMPLAINTS_ADMIN_CONTRACT.md`](docs/PAYMENTS_COMPLAINTS_ADMIN_CONTRACT.md). On macOS, port 5000 is taken by AirPlay Receiver, so use `PORT=5050`.
 
 ### Demo accounts
 
@@ -116,7 +127,7 @@ Karya-Setu/
 │       │   ├── auth/           # Login & register
 │       │   └── landing/        # Public landing page
 │       └── lib/                # API client, i18n, utilities
-└── backend/                    # Express API (planned)
+└── backend/                    # Express API (auth, payments, complaints, admin, panchayat)
 ```
 
 Routing lives in [`client/src/App.jsx`](client/src/App.jsx); per-role navigation in [`client/src/app/navigation.js`](client/src/app/navigation.js).
@@ -125,6 +136,6 @@ Routing lives in [`client/src/App.jsx`](client/src/App.jsx); per-role navigation
 
 ## Roadmap
 
-- **Backend**: Express API for auth, jobs, applications, attendance, payments, and complaints.
+- **Backend**: Jobs, applications and attendance APIs (auth, payments, complaints, admin and panchayat are live; see [`docs/`](docs/)).
 - **AI upgrades**: replace the rule-based engines (wage, recommendations, fraud, chatbot) with trained models / an LLM endpoint, keeping the same response shapes.
 - **Production maps**: swap the keyless OpenStreetMap tiles for a keyed provider.

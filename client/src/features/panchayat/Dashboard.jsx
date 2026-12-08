@@ -41,10 +41,16 @@ import {
   wardEmployment,
 } from '@/data/panchayat'
 import { formatCompact, formatNumber, greetingKey } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LivePanchayatDashboard from './live/LivePanchayatDashboard'
 
 const EVENT_ICONS = { Camp: Tent, 'Job fair': Briefcase, Training: GraduationCap }
 
 export default function PanchayatDashboard() {
+  return isMockMode ? <MockPanchayatDashboard /> : <LivePanchayatDashboard />
+}
+
+function MockPanchayatDashboard() {
   const { user } = useAuth()
   const { t } = useLang()
   const toast = useToast()

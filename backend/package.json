@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
+    "dev:memory": "node scripts/dev-memory.js",
     "start": "node src/server.js",
     "seed": "node src/seeds/devSeed.js",
     "test": "node --test tests/*.test.js"

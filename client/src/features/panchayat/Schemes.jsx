@@ -24,6 +24,8 @@ import { useToast } from '@/context/ToastContext'
 import { JOB_CATEGORIES } from '@/data/jobs'
 import { eligibleSchemes, schemes, villageWorkers } from '@/data/panchayat'
 import { cn, formatNumber } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LiveSchemes from './live/LiveSchemes'
 
 const CATEGORY_META = {
   'Social security': [ShieldCheck, 'bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300'],
@@ -35,6 +37,10 @@ const CATEGORY_META = {
 }
 
 export default function Schemes() {
+  return isMockMode ? <MockSchemes /> : <LiveSchemes />
+}
+
+function MockSchemes() {
   const toast = useToast()
   const [category, setCategory] = useState('All')
   const [query, setQuery] = useState('')

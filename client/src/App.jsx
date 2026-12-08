@@ -46,6 +46,7 @@ const Users = lazy(() => import('@/features/admin/Users'))
 const Fraud = lazy(() => import('@/features/admin/Fraud'))
 const Disputes = lazy(() => import('@/features/admin/Disputes'))
 const Analytics = lazy(() => import('@/features/admin/Analytics'))
+const AdminPayments = lazy(() => import('@/features/admin/Payments'))
 const PanchayatDashboard = lazy(() => import('@/features/panchayat/Dashboard'))
 const VillageWorkers = lazy(() => import('@/features/panchayat/Workers'))
 const Schemes = lazy(() => import('@/features/panchayat/Schemes'))
@@ -106,6 +107,7 @@ export default function App() {
               <Route path="users" element={<Users />} />
               <Route path="fraud" element={<Fraud />} />
               <Route path="disputes" element={<Disputes />} />
+              <Route path="payments" element={<AdminPayments />} />
               <Route path="analytics" element={<Analytics />} />
             </Route>
 

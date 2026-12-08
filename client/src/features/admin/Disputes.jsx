@@ -22,6 +22,8 @@ import Tabs from '@/components/ui/Tabs'
 import { useToast } from '@/context/ToastContext'
 import { disputes as initialDisputes } from '@/data/admin'
 import { cn, formatINR, timeAgo } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LiveDisputes from './live/LiveDisputes'
 
 const PRIORITY = { critical: 'danger', high: 'danger', medium: 'warning', low: 'neutral' }
 const OUTCOMES = [
@@ -53,6 +55,10 @@ function SlaChip({ sla }) {
 }
 
 export default function Disputes() {
+  return isMockMode ? <MockDisputes /> : <LiveDisputes />
+}
+
+function MockDisputes() {
   const toast = useToast()
   const [items, setItems] = useState(initialDisputes)
   const [tab, setTab] = useState('active')

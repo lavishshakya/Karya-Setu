@@ -12,10 +12,16 @@ import Tabs from '@/components/ui/Tabs'
 import { useToast } from '@/context/ToastContext'
 import { eligibleSchemes, schemes, villageWorkers } from '@/data/panchayat'
 import { cn } from '@/lib/utils'
+import { isMockMode } from '@/lib/api'
+import LiveVillageWorkers from './live/LiveVillageWorkers'
 
 const schemeName = (id) => schemes.find((s) => s.id === id)?.short ?? id
 
 export default function VillageWorkers() {
+  return isMockMode ? <MockVillageWorkers /> : <LiveVillageWorkers />
+}
+
+function MockVillageWorkers() {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const query = params.get('q') ?? ''

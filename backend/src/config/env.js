@@ -43,6 +43,12 @@ export function loadConfig(overrides = {}) {
   const uploadDirRaw = overrides.uploadDir ?? process.env.UPLOAD_DIR ?? './storage/verification-docs'
   const uploadDir = path.isAbsolute(uploadDirRaw) ? uploadDirRaw : path.resolve(backendRoot, uploadDirRaw)
 
+  const complaintDirRaw =
+    overrides.complaintUploadDir ?? process.env.COMPLAINT_UPLOAD_DIR ?? './storage/complaint-evidence'
+  const complaintUploadDir = path.isAbsolute(complaintDirRaw)
+    ? complaintDirRaw
+    : path.resolve(backendRoot, complaintDirRaw)
+
   return {
     nodeEnv,
     isProd,
@@ -68,6 +74,7 @@ export function loadConfig(overrides = {}) {
     },
     bcryptCost: toInt(overrides.bcryptCost ?? process.env.BCRYPT_COST, isTest ? 4 : 12),
     uploadDir,
+    complaintUploadDir,
     maxUploadBytes: toInt(overrides.maxUploadBytes ?? process.env.MAX_UPLOAD_BYTES, 5 * 1024 * 1024),
   }
 }

@@ -33,7 +33,9 @@ import {
   workerPayments,
 } from '@/data/lifecycle'
 import { workerById } from '@/data/workers'
+import { isMockMode } from '@/lib/api'
 import { cn, formatDate, formatINR, formatINRCompact, toggleInSet } from '@/lib/utils'
+import LivePayments from './live/LivePayments'
 import { downloadPayslip } from './payslipPdf'
 
 function WorkerPayments() {
@@ -414,5 +416,6 @@ function EmployerPayments() {
 
 export default function Payments() {
   const { user } = useAuth()
+  if (!isMockMode) return <LivePayments />
   return user.role === 'employer' ? <EmployerPayments /> : <WorkerPayments />
 }

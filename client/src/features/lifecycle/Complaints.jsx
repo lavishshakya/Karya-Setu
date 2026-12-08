@@ -10,7 +10,9 @@ import { EmptyState, PageHeader } from '@/components/ui/Misc'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
 import { COMPLAINT_CATEGORIES, complaintsFor } from '@/data/lifecycle'
+import { isMockMode } from '@/lib/api'
 import { cn, formatDate, formatINR, timeAgo } from '@/lib/utils'
+import LiveComplaints from './live/LiveComplaints'
 
 const PRIORITY_TONES = { critical: 'danger', high: 'danger', medium: 'warning', low: 'neutral' }
 
@@ -50,6 +52,10 @@ function Timeline({ steps }) {
 }
 
 export default function Complaints() {
+  return isMockMode ? <MockComplaints /> : <LiveComplaints />
+}
+
+function MockComplaints() {
   const { user } = useAuth()
   const toast = useToast()
   const [params] = useSearchParams()
