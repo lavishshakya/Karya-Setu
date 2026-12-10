@@ -7,6 +7,7 @@ import { createAuthMiddleware } from './middleware/auth.js'
 import { createAdminRouter } from './routes/adminRoutes.js'
 import { createAuthRouter } from './routes/authRoutes.js'
 import { createComplaintRouter } from './routes/complaintRoutes.js'
+import { createJobRouter } from './routes/jobRoutes.js'
 import { createPanchayatRouter } from './routes/panchayatRoutes.js'
 import { createPaymentRouter } from './routes/paymentRoutes.js'
 import { createUserRouter } from './routes/userRoutes.js'
@@ -56,6 +57,7 @@ export function createApp(config) {
   app.use('/api/auth', createAuthRouter(config, auth))
   app.use('/api/users', createUserRouter(config, auth))
   app.use('/api/verify', createVerifyRouter())
+  app.use('/api/jobs', createJobRouter(config, auth))
   app.use('/api/payments', createPaymentRouter(config, auth))
   app.use('/api/complaints', createComplaintRouter(config, auth))
   app.use('/api/admin', createAdminRouter(config, auth))
