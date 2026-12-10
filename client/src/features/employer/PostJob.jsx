@@ -15,17 +15,21 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react'
+import { JOB_TYPES, jobsApi } from '@/api/jobs'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import CategoryIcon from '@/components/ui/CategoryIcon'
-import { Chip, Field, Input, Select, Textarea } from '@/components/ui/Field'
+import { Chip, Field, Input, Select, Switch, Textarea } from '@/components/ui/Field'
+import LoadState from '@/components/ui/LoadState'
 import { PageHeader, Stepper } from '@/components/ui/Misc'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
-import { JOB_CATEGORIES, employers, jobById } from '@/data/jobs'
+import { JOB_CATEGORIES, employers, jobById, upsertMockJob } from '@/data/jobs'
 import { assessJob } from '@/features/ai/engine/fraud'
 import { DISTRICT_FACTOR, predictWage } from '@/features/ai/engine/wage'
+import { fieldErrors, isMockMode } from '@/lib/api'
+import { useResource } from '@/lib/useResource'
 import { cn, formatINR } from '@/lib/utils'
 
 const MapView = lazy(() => import('@/components/map/MapView'))
@@ -55,6 +59,13 @@ const SKILL_OPTIONS = [
   'Welder',
   'Helper',
   'Waterproofing',
+  'Farm worker',
+  'Driver',
+  'Cook',
+  'Housekeeping',
+  'Security guard',
+  'Tailor',
+  'Loader',
 ]
 const DEFAULT_CENTER = { lat: 26.8549, lng: 75.8243 }
 const TASKS = {
@@ -73,6 +84,7 @@ const TASKS = {
 const blank = {
   title: '',
   category: 'Mason',
+  jobType: 'daily',
   description: '',
   workersNeeded: 4,
   area: 'Malviya Nagar',
@@ -85,26 +97,41 @@ const blank = {
   skills: ['Mason'],
   experience: '2+ years',
   perks: ['Weekly payment', 'Safety gear'],
+  urgent: false,
 }
 
 function fromJob(job) {
   return {
     ...blank,
     ...job,
-    duration: DURATIONS.includes(job.duration) ? job.duration : '1 month',
+    jobType: job.jobType || 'daily',
+    startDate: job.startDate ? new Date(job.startDate).toISOString().slice(0, 10) : blank.startDate,
+    location:
+      typeof job.location?.lat === 'number' && typeof job.location?.lng === 'number'
+        ? job.location
+        : DEFAULT_CENTER,
+    skills: Array.isArray(job.skills) && job.skills.length ? job.skills : [job.category || 'Mason'],
+    perks: Array.isArray(job.perks) ? job.perks : [],
+    urgent: Boolean(job.urgent),
+    duration: DURATIONS.includes(job.duration) ? job.duration : job.duration || '1 month',
   }
 }
 
-export default function PostJob() {
-  const { jobId } = useParams()
-  const editing = jobId ? jobById[jobId] : null
+function PostJobForm({ jobId, initialJob }) {
+  const isEditing = Boolean(jobId)
   const { user } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
+
   const [step, setStep] = useState(0)
-  const [form, setForm] = useState(() => (editing ? fromJob(editing) : blank))
+  const [form, setForm] = useState(() => (initialJob ? fromJob(initialJob) : { ...blank, district: user.district || 'Jaipur' }))
+  const [submitting, setSubmitting] = useState(false)
   const [errors, setErrors] = useState({})
-  const set = (key, value) => setForm((f) => ({ ...f, [key]: value }))
+
+  const set = (key, value) => {
+    setForm((f) => ({ ...f, [key]: value }))
+    setErrors((e) => (e[key] ? { ...e, [key]: undefined } : e))
+  }
   const toggleIn = (key, value) =>
     set(key, form[key].includes(value) ? form[key].filter((v) => v !== value) : [...form[key], value])
 
@@ -113,28 +140,45 @@ export default function PostJob() {
       predictWage({
         skill: form.category === 'Loader' ? 'Helper' : form.category,
         district: form.district,
-        experience: parseInt(form.experience) || 2,
+        experience: parseInt(form.experience, 10) || 2,
         certified: false,
+        workType: form.jobType === 'seasonal' ? 'daily' : form.jobType,
       }),
-    [form.category, form.district, form.experience],
-  )
-  const safety = useMemo(
-    () => assessJob({ ...form, employer: { ...employers.sharma, verified: user.verified } }),
-    [form, user.verified],
+    [form.category, form.district, form.experience, form.jobType],
   )
 
-  const validate = () => {
+  const safety = useMemo(
+    () =>
+      assessJob({
+        ...form,
+        employer: {
+          id: user.id,
+          name: user.company || user.name || employers.sharma.name,
+          verified: Boolean(user.verified),
+        },
+      }),
+    [form, user.id, user.company, user.name, user.verified],
+  )
+
+  const validateStep = (targetStep = step) => {
     const next = {}
-    if (step === 0) {
+    if (targetStep === 0 || targetStep === 'all') {
       if (form.title.trim().length < 6) next.title = 'Give the job a clear title (at least 6 characters)'
-      if (form.description.trim().length < 30) next.description = 'Describe the work in at least 30 characters'
+      if (form.description.trim().length < 20) next.description = 'Describe the work in at least 20 characters'
+      if (!form.workersNeeded || form.workersNeeded < 1) next.workersNeeded = 'Need at least 1 worker'
     }
-    if (step === 2 && (!form.wage || form.wage < 200)) next.wage = 'Enter a daily wage of at least ₹200'
+    if (targetStep === 1 || targetStep === 'all') {
+      if (!form.area.trim()) next.area = 'Enter the work site area or locality'
+      if (!form.district.trim()) next.district = 'Select a district'
+    }
+    if (targetStep === 2 || targetStep === 'all') {
+      if (!form.wage || form.wage < 100) next.wage = 'Enter a daily wage of at least ₹100'
+    }
     setErrors(next)
     return Object.keys(next).length === 0
   }
 
-  const next = () => validate() && setStep((s) => Math.min(s + 1, STEPS.length - 1))
+  const next = () => validateStep() && setStep((s) => Math.min(s + 1, STEPS.length - 1))
 
   // "AI" description v1: a template filled from the form (swap for an LLM call later).
   const writeDescription = () => {
@@ -150,7 +194,11 @@ export default function PostJob() {
   }
 
   const locate = () => {
-    navigator.geolocation?.getCurrentPosition(
+    if (!navigator.geolocation) {
+      toast({ tone: 'error', title: 'Location not available on this device' })
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         set('location', { lat: coords.latitude, lng: coords.longitude })
         toast({ title: 'Site location set from GPS' })
@@ -161,24 +209,84 @@ export default function PostJob() {
           title: 'Could not read your location',
           description: 'Drag the pin on the map instead.',
         }),
+      { enableHighAccuracy: true, timeout: 8000 },
     )
   }
 
-  const publish = (asDraft) => {
-    toast({
-      title: asDraft ? 'Saved as draft' : editing ? 'Job updated' : 'Job published 🎉',
-      description: asDraft ? form.title : `Matching workers near ${form.area} are being notified.`,
-    })
-    navigate('/employer/jobs')
+  const publish = async (asDraft) => {
+    if (!asDraft && !validateStep('all')) {
+      toast({ tone: 'danger', title: 'Please fix the highlighted fields before publishing' })
+      return
+    }
+    if (asDraft && form.title.trim().length < 6) {
+      setStep(0)
+      setErrors({ title: 'Give the draft a title (at least 6 characters)' })
+      return
+    }
+
+    const payload = {
+      title: form.title.trim(),
+      category: form.category,
+      jobType: form.jobType,
+      description: form.description.trim() || `${form.category} work in ${form.area}, ${form.district}.`,
+      workersNeeded: Number(form.workersNeeded),
+      area: form.area.trim(),
+      district: form.district.trim(),
+      location: {
+        lat: Number(form.location?.lat ?? DEFAULT_CENTER.lat),
+        lng: Number(form.location?.lng ?? DEFAULT_CENTER.lng),
+      },
+      startDate: form.startDate,
+      duration: form.duration,
+      shift: form.shift,
+      wage: Number(form.wage),
+      skills: form.skills.length ? form.skills : [form.category],
+      experience: form.experience,
+      perks: form.perks,
+      urgent: Boolean(form.urgent),
+      status: asDraft ? 'draft' : 'active',
+    }
+
+    setSubmitting(true)
+    try {
+      if (isMockMode) {
+        upsertMockJob({
+          ...payload,
+          id: isEditing ? jobId : `j-${Date.now()}`,
+          employer: {
+            id: employers.sharma.id,
+            name: user.company || employers.sharma.name,
+            verified: Boolean(user.verified),
+            rating: employers.sharma.rating,
+          },
+        })
+      } else if (isEditing) {
+        await jobsApi.update(jobId, payload)
+      } else {
+        await jobsApi.create(payload)
+      }
+
+      toast({
+        title: asDraft ? 'Saved as draft' : isEditing ? 'Job updated' : 'Job published 🎉',
+        description: asDraft ? payload.title : `Matching workers near ${payload.area} are being notified.`,
+      })
+      navigate('/employer/jobs')
+    } catch (err) {
+      const apiErrs = fieldErrors(err)
+      if (Object.keys(apiErrs).length) setErrors(apiErrs)
+      toast({ tone: 'danger', title: 'Could not save job', description: err.message })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
     <>
       <PageHeader
-        title={editing ? 'Edit job' : 'Post a job'}
+        title={isEditing ? 'Edit job' : 'Post a job'}
         description="Four quick steps. Our AI suggests a fair wage and checks the post for safety before it goes live."
         actions={
-          <Button variant="outline" icon={Save} onClick={() => publish(true)}>
+          <Button variant="outline" icon={Save} loading={submitting} onClick={() => publish(true)}>
             Save draft
           </Button>
         }
@@ -231,6 +339,41 @@ export default function PostJob() {
                       ))}
                     </div>
                   </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Job type">
+                      <Select value={form.jobType} onChange={(e) => set('jobType', e.target.value)}>
+                        {JOB_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <div>
+                      <p className="mb-2 text-sm font-semibold text-ink">Workers needed</p>
+                      <div className="inline-flex items-center gap-1 rounded-xl border border-line p-1">
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Fewer"
+                          onClick={() => set('workersNeeded', Math.max(1, form.workersNeeded - 1))}
+                        >
+                          <Minus size={16} />
+                        </Button>
+                        <span className="w-12 text-center text-lg font-bold text-ink tabular">
+                          {form.workersNeeded}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="More"
+                          onClick={() => set('workersNeeded', form.workersNeeded + 1)}
+                        >
+                          <Plus size={16} />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-ink">
@@ -251,38 +394,22 @@ export default function PostJob() {
                       <p className="mt-1.5 text-xs font-medium text-rose-600">{errors.description}</p>
                     )}
                   </div>
-                  <div>
-                    <p className="mb-2 text-sm font-semibold text-ink">Workers needed</p>
-                    <div className="inline-flex items-center gap-1 rounded-xl border border-line p-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Fewer"
-                        onClick={() => set('workersNeeded', Math.max(1, form.workersNeeded - 1))}
-                      >
-                        <Minus size={16} />
-                      </Button>
-                      <span className="w-12 text-center text-lg font-bold text-ink tabular">{form.workersNeeded}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="More"
-                        onClick={() => set('workersNeeded', form.workersNeeded + 1)}
-                      >
-                        <Plus size={16} />
-                      </Button>
-                    </div>
-                  </div>
+                  <Switch
+                    checked={form.urgent}
+                    onChange={(v) => set('urgent', v)}
+                    label="Mark as urgent hiring"
+                    description="Highlights the listing for immediate joining."
+                  />
                 </>
               )}
 
               {step === 1 && (
                 <>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Area / locality">
+                    <Field label="Area / locality" required error={errors.area}>
                       <Input value={form.area} onChange={(e) => set('area', e.target.value)} />
                     </Field>
-                    <Field label="District">
+                    <Field label="District" required error={errors.district}>
                       <Select value={form.district} onChange={(e) => set('district', e.target.value)}>
                         {Object.keys(DISTRICT_FACTOR).map((d) => (
                           <option key={d}>{d}</option>
@@ -380,7 +507,7 @@ export default function PostJob() {
                     </Field>
                     <Field label="Experience needed">
                       <Select value={form.experience} onChange={(e) => set('experience', e.target.value)}>
-                        {['Freshers welcome', '1+ years', '2+ years', '3+ years', '5+ years'].map((x) => (
+                        {['Freshers welcome', 'Any', '1+ years', '2+ years', '3+ years', '5+ years'].map((x) => (
                           <option key={x}>{x}</option>
                         ))}
                       </Select>
@@ -416,17 +543,25 @@ export default function PostJob() {
                       'flex items-start gap-3 rounded-2xl border p-4',
                       safety.level === 'low'
                         ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/25 dark:bg-emerald-500/10'
-                        : 'border-rose-200 bg-rose-50/70 dark:border-rose-500/25 dark:bg-rose-500/10',
+                        : safety.level === 'medium'
+                          ? 'border-amber-200 bg-amber-50/70 dark:border-amber-500/25 dark:bg-amber-500/10'
+                          : 'border-rose-200 bg-rose-50/70 dark:border-rose-500/25 dark:bg-rose-500/10',
                     )}
                   >
                     {safety.level === 'low' ? (
                       <ShieldCheck className="shrink-0 text-emerald-600" />
                     ) : (
-                      <ShieldAlert className="shrink-0 text-rose-600" />
+                      <ShieldAlert
+                        className={cn('shrink-0', safety.level === 'high' ? 'text-rose-600' : 'text-amber-600')}
+                      />
                     )}
                     <div>
                       <p className="font-bold text-ink">
-                        {safety.level === 'low' ? 'AI safety check passed' : 'Fix these before publishing'}
+                        {safety.level === 'low'
+                          ? 'AI safety check passed'
+                          : safety.level === 'medium'
+                            ? 'Review before publishing'
+                            : 'Fix these before publishing'}
                       </p>
                       {safety.level === 'low' ? (
                         <p className="text-sm text-ink-2">
@@ -444,7 +579,7 @@ export default function PostJob() {
                   <dl className="grid gap-3 sm:grid-cols-2">
                     {[
                       ['Title', form.title || '—'],
-                      ['Category', form.category],
+                      ['Category', `${form.category} · ${JOB_TYPES.find((t) => t.value === form.jobType)?.label || form.jobType}`],
                       ['Workers', form.workersNeeded],
                       ['Location', `${form.area}, ${form.district}`],
                       ['Starts', new Date(form.startDate).toDateString()],
@@ -465,7 +600,7 @@ export default function PostJob() {
           </AnimatePresence>
 
           <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-5">
-            <Button variant="ghost" icon={ArrowLeft} disabled={step === 0} onClick={() => setStep((s) => s - 1)}>
+            <Button variant="ghost" icon={ArrowLeft} disabled={step === 0 || submitting} onClick={() => setStep((s) => s - 1)}>
               Back
             </Button>
             {step < STEPS.length - 1 ? (
@@ -473,8 +608,13 @@ export default function PostJob() {
                 Continue
               </Button>
             ) : (
-              <Button icon={Rocket} disabled={safety.level !== 'low'} onClick={() => publish(false)}>
-                {editing ? 'Save changes' : 'Publish job'}
+              <Button
+                icon={Rocket}
+                loading={submitting}
+                disabled={safety.level === 'high'}
+                onClick={() => publish(false)}
+              >
+                {isEditing ? 'Save changes' : 'Publish job'}
               </Button>
             )}
           </div>
@@ -487,7 +627,7 @@ export default function PostJob() {
               <CategoryIcon category={form.category} size={46} />
               <div className="min-w-0">
                 <p className="line-clamp-2 font-bold text-ink">{form.title || 'Your job title'}</p>
-                <p className="text-sm text-ink-2">{user.company}</p>
+                <p className="text-sm text-ink-2">{user.company || user.name}</p>
               </div>
             </div>
             <p className="mt-3 text-sm text-ink-2">
@@ -525,4 +665,38 @@ export default function PostJob() {
       </div>
     </>
   )
+}
+
+export default function PostJob() {
+  const { jobId } = useParams()
+  const isEditing = Boolean(jobId)
+
+  const liveJob = useResource(
+    () => (isEditing && !isMockMode ? jobsApi.get(jobId) : Promise.resolve(null)),
+    [jobId, isEditing],
+  )
+
+  if (isEditing && isMockMode) {
+    const mock = jobById[jobId]
+    if (!mock) {
+      return (
+        <>
+          <PageHeader title="Edit job" />
+          <LoadState error={new Error('Job not found.')} />
+        </>
+      )
+    }
+    return <PostJobForm key={jobId} jobId={jobId} initialJob={mock} />
+  }
+
+  if (isEditing && (liveJob.loading || liveJob.error)) {
+    return (
+      <>
+        <PageHeader title="Edit job" />
+        <LoadState loading={liveJob.loading} error={liveJob.error} onRetry={liveJob.reload} />
+      </>
+    )
+  }
+
+  return <PostJobForm key={jobId || 'new'} jobId={jobId} initialJob={liveJob.data} />
 }

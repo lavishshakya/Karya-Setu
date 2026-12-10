@@ -13,6 +13,7 @@ import {
   Star,
   Users,
 } from 'lucide-react'
+import { JOB_TYPE_LABELS } from '@/api/jobs'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import CategoryIcon from '@/components/ui/CategoryIcon'
@@ -36,9 +37,16 @@ function Fact({ icon: Icon, label, value }) {
  * Slide-over with full job details, AI match breakdown and the fraud check.
  * Keep `job` set while closing (only flip `open`) so the content stays during the exit animation.
  */
-export default function JobDetail({ open, job, match, applied, onApply, onClose, onMessage }) {
-  const fraud = match?.fraud
+export default function JobDetail({ open, job, match, applied, applying, onApply, onClose, onMessage }) {
+  const fraud = match?.fraud ?? job?.fraud
   const flagged = fraud?.level === 'high'
+  const employerName = job?.employer?.name || 'Employer'
+  const employerVerified = Boolean(job?.employer?.verified)
+  const employerRating = job?.employer?.rating
+  const skills = job?.skills ?? []
+  const perks = job?.perks ?? []
+  const openSlots = job ? Math.max(0, (job.workersNeeded ?? 1) - (job.hired ?? 0)) : 0
+  const hasCoords = typeof job?.location?.lat === 'number' && typeof job?.location?.lng === 'number'
 
   return (
     <Modal
@@ -46,7 +54,7 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
       onClose={onClose}
       side="right"
       title={job?.title}
-      description={job && `${job.employer.name} · ${job.area}, ${job.district}`}
+      description={job && `${employerName} · ${job.area}, ${job.district}`}
       footer={
         job && (
           <>
@@ -58,8 +66,13 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
                 Report & hide
               </Button>
             ) : (
-              <Button icon={applied ? CircleCheck : undefined} disabled={applied} onClick={onApply}>
-                {applied ? 'Applied' : `Apply · ${formatINR(job.wage)}/day`}
+              <Button
+                icon={applied ? CircleCheck : undefined}
+                disabled={applied || openSlots === 0}
+                loading={applying}
+                onClick={onApply}
+              >
+                {applied ? 'Applied' : openSlots === 0 ? 'Filled' : `Apply · ${formatINR(job.wage)}/day`}
               </Button>
             )}
           </>
@@ -72,12 +85,16 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
             <CategoryIcon category={job.category} size={52} />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 font-bold text-ink">
-                {job.employer.name}
-                {job.employer.verified && <BadgeCheck size={17} className="text-brand-500" />}
+                {employerName}
+                {employerVerified && <BadgeCheck size={17} className="text-brand-500" />}
               </p>
               <p className="flex items-center gap-1 text-sm text-muted">
-                <Star size={14} className="fill-amber-400 text-amber-400" /> {job.employer.rating} employer rating ·
-                posted {timeAgo(job.postedAt)}
+                {employerRating > 0 && (
+                  <>
+                    <Star size={14} className="fill-amber-400 text-amber-400" /> {employerRating} employer rating ·{' '}
+                  </>
+                )}
+                posted {timeAgo(job.postedAt || job.createdAt)}
               </p>
             </div>
           </div>
@@ -86,24 +103,30 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
             <Fact icon={IndianRupee} label="Daily wage" value={formatINR(job.wage)} />
             <Fact icon={CalendarClock} label="Duration" value={job.duration} />
             <Fact icon={Clock} label="Shift" value={job.shift} />
-            <Fact icon={Users} label="Openings" value={`${job.workersNeeded - job.hired} of ${job.workersNeeded}`} />
-            <Fact icon={GraduationCap} label="Experience" value={job.experience} />
-            <Fact icon={ShieldCheck} label="Employer" value={job.employer.verified ? 'Verified' : 'Not verified'} />
+            <Fact icon={Users} label="Openings" value={`${openSlots} of ${job.workersNeeded}`} />
+            <Fact icon={GraduationCap} label="Experience" value={job.experience || 'Any'} />
+            <Fact
+              icon={ShieldCheck}
+              label="Job type"
+              value={JOB_TYPE_LABELS[job.jobType || 'daily'] || 'Daily wage'}
+            />
           </div>
 
-          {match && !flagged && (
+          {match?.score !== undefined && match?.score !== null && !flagged && (
             <div className="rounded-2xl border border-violet-200 bg-violet-50/60 p-4 dark:border-violet-500/25 dark:bg-violet-500/10">
               <p className="flex items-center gap-2 font-bold text-violet-800 dark:text-violet-200">
                 <Sparkles size={17} /> {match.score}% match for you
               </p>
-              <ul className="mt-2 space-y-1.5">
-                {match.reasons.map((r) => (
-                  <li key={r} className="flex items-center gap-2 text-sm text-ink-2">
-                    <CircleCheck size={15} className="shrink-0 text-violet-500" />
-                    {r}
-                  </li>
-                ))}
-              </ul>
+              {(match.reasons?.length ?? 0) > 0 && (
+                <ul className="mt-2 space-y-1.5">
+                  {match.reasons.map((r) => (
+                    <li key={r} className="flex items-center gap-2 text-sm text-ink-2">
+                      <CircleCheck size={15} className="shrink-0 text-violet-500" />
+                      {r}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -132,7 +155,7 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
                     : 'likely fraudulent'}
                 <span className="ml-auto text-xs font-semibold text-muted">risk {fraud.risk}/100</span>
               </p>
-              {fraud.reasons.length > 0 && (
+              {(fraud.reasons?.length ?? 0) > 0 && (
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-2">
                   {fraud.reasons.map((r) => (
                     <li key={r}>{r}</li>
@@ -147,47 +170,55 @@ export default function JobDetail({ open, job, match, applied, onApply, onClose,
             <p className="mt-1.5 text-sm leading-relaxed text-ink-2">{job.description}</p>
           </div>
 
-          <div className="flex flex-wrap gap-4">
-            <div>
-              <h3 className="mb-2 text-sm font-bold text-ink">Skills</h3>
-              <div className="flex flex-wrap gap-1.5">
-                {job.skills.map((s) => (
-                  <Badge key={s} tone="brand" size="md">
-                    {s}
-                  </Badge>
-                ))}
-              </div>
+          {(skills.length > 0 || perks.length > 0) && (
+            <div className="flex flex-wrap gap-4">
+              {skills.length > 0 && (
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">Skills</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {skills.map((s) => (
+                      <Badge key={s} tone="brand" size="md">
+                        {s}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {perks.length > 0 && (
+                <div>
+                  <h3 className="mb-2 text-sm font-bold text-ink">Perks</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {perks.map((p) => (
+                      <Badge key={p} tone="success" icon={CircleCheck} size="md">
+                        {p}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-            <div>
-              <h3 className="mb-2 text-sm font-bold text-ink">Perks</h3>
-              <div className="flex flex-wrap gap-1.5">
-                {job.perks.map((p) => (
-                  <Badge key={p} tone="success" icon={CircleCheck} size="md">
-                    {p}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          </div>
+          )}
 
-          <div>
-            <h3 className="mb-2 font-bold text-ink">Location</h3>
-            <Suspense fallback={<div className="h-48 animate-pulse rounded-2xl bg-surface-2" />}>
-              <MapView
-                className="h-48"
-                zoom={14}
-                center={[job.location.lat, job.location.lng]}
-                markers={[
-                  {
-                    id: job.id,
-                    position: [job.location.lat, job.location.lng],
-                    label: formatINR(job.wage),
-                    variant: flagged ? 'danger' : 'brand',
-                  },
-                ]}
-              />
-            </Suspense>
-          </div>
+          {hasCoords && (
+            <div>
+              <h3 className="mb-2 font-bold text-ink">Location</h3>
+              <Suspense fallback={<div className="h-48 animate-pulse rounded-2xl bg-surface-2" />}>
+                <MapView
+                  className="h-48"
+                  zoom={14}
+                  center={[job.location.lat, job.location.lng]}
+                  markers={[
+                    {
+                      id: job.id,
+                      position: [job.location.lat, job.location.lng],
+                      label: formatINR(job.wage),
+                      variant: flagged ? 'danger' : 'brand',
+                    },
+                  ]}
+                />
+              </Suspense>
+            </div>
+          )}
         </div>
       )}
     </Modal>

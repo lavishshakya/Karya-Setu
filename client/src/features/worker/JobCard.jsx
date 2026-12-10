@@ -1,4 +1,5 @@
 import { BadgeCheck, CircleCheck, Clock, MapPin, ShieldAlert, Users, Zap } from 'lucide-react'
+import { JOB_TYPE_LABELS } from '@/api/jobs'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -8,11 +9,16 @@ import { useLang } from '@/context/LanguageContext'
 import { cn, formatINR, timeAgo } from '@/lib/utils'
 
 /** Job card used across the worker portal. `match` = { score, distance, reasons, fraud } from the recommender. */
-export default function JobCard({ job, match, applied, onApply, onOpen, className }) {
+export default function JobCard({ job, match, applied, applying, onApply, onOpen, className }) {
   const { t, lang } = useLang()
-  const fraud = match?.fraud
+  const fraud = match?.fraud ?? job.fraud
   const flagged = fraud?.level === 'high'
   const caution = fraud?.level === 'medium'
+  const distance = match?.distance ?? job.distanceKm
+  const employerName = job.employer?.name || 'Employer'
+  const employerVerified = Boolean(job.employer?.verified)
+  const jobTypeLabel = JOB_TYPE_LABELS[job.jobType || 'daily']
+  const openSlots = Math.max(0, (job.workersNeeded ?? 1) - (job.hired ?? 0))
 
   return (
     <Card
@@ -22,19 +28,20 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
       <div className="flex items-start gap-3">
         <CategoryIcon category={job.category} size={46} />
         <div className="min-w-0 flex-1">
-          {(job.urgent || flagged) && (
-            <div className="mb-1 flex flex-wrap gap-1.5">
-              {flagged ? (
-                <Badge tone="danger" icon={ShieldAlert}>
-                  {t('job.flagged')}
-                </Badge>
-              ) : (
+          <div className="mb-1 flex flex-wrap gap-1.5">
+            {flagged ? (
+              <Badge tone="danger" icon={ShieldAlert}>
+                {t('job.flagged')}
+              </Badge>
+            ) : (
+              job.urgent && (
                 <Badge tone="saffron" icon={Zap}>
                   {t('job.urgent')}
                 </Badge>
-              )}
-            </div>
-          )}
+              )
+            )}
+            {jobTypeLabel && <Badge tone="neutral">{jobTypeLabel}</Badge>}
+          </div>
           <button
             type="button"
             onClick={onOpen}
@@ -43,13 +50,13 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
             {job.title}
           </button>
           <p className="mt-0.5 flex items-center gap-1 text-sm text-ink-2">
-            <span className="truncate">{job.employer.name}</span>
-            {job.employer.verified && (
+            <span className="truncate">{employerName}</span>
+            {employerVerified && (
               <BadgeCheck size={15} className="shrink-0 text-brand-500" aria-label="Verified employer" />
             )}
           </p>
         </div>
-        {match && !flagged && (
+        {match?.score !== undefined && match?.score !== null && !flagged && (
           <ProgressRing
             value={match.score}
             size={50}
@@ -69,7 +76,7 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
         <span className="flex items-center gap-1.5">
           <MapPin size={15} className="text-muted" />
           {job.area}
-          {match && ` · ${match.distance.toFixed(1)} km`}
+          {typeof distance === 'number' && ` · ${distance.toFixed(1)} km`}
         </span>
         <span className="flex items-center gap-1.5">
           <Clock size={15} className="text-muted" />
@@ -77,7 +84,7 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
         </span>
         <span className="flex items-center gap-1.5">
           <Users size={15} className="text-muted" />
-          {t('job.open', { n: job.workersNeeded - job.hired })}
+          {t('job.open', { n: openSlots })}
         </span>
       </div>
 
@@ -92,7 +99,7 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
         >
           <ShieldAlert size={15} className="mt-px shrink-0" />
           <span>
-            <b>{flagged ? t('job.fraudHigh') : t('job.fraudMedium')}</b> {fraud.reasons[0]}. {t('job.neverPay')}
+            <b>{flagged ? t('job.fraudHigh') : t('job.fraudMedium')}</b> {fraud?.reasons?.[0] || ''}. {t('job.neverPay')}
           </span>
         </div>
       )}
@@ -101,7 +108,7 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
         <p>
           <span className="text-xl font-extrabold tracking-tight text-ink">{formatINR(job.wage)}</span>
           <span className="text-sm text-muted">{t('job.perDay')}</span>
-          <span className="ml-2 text-xs text-muted">{timeAgo(job.postedAt, lang)}</span>
+          <span className="ml-2 text-xs text-muted">{timeAgo(job.postedAt || job.createdAt, lang)}</span>
         </p>
         {flagged ? (
           <Button size="sm" variant="danger-soft" icon={ShieldAlert} onClick={onOpen}>
@@ -112,10 +119,11 @@ export default function JobCard({ job, match, applied, onApply, onOpen, classNam
             size="sm"
             variant={applied ? 'secondary' : 'primary'}
             icon={applied ? CircleCheck : undefined}
-            disabled={applied}
+            disabled={applied || openSlots === 0}
+            loading={applying}
             onClick={onApply}
           >
-            {applied ? t('common.applied') : t('common.apply')}
+            {applied ? t('common.applied') : openSlots === 0 ? 'Filled' : t('common.apply')}
           </Button>
         )}
       </div>

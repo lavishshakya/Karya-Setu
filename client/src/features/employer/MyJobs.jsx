@@ -1,39 +1,95 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Briefcase, CirclePlus, Eye, MapPin, Pencil, Power, RotateCcw, Search, Trash2, Users } from 'lucide-react'
-import { StatusBadge } from '@/components/ui/Badge'
+import { JOB_TYPE_LABELS, jobsApi } from '@/api/jobs'
+import Avatar from '@/components/ui/Avatar'
+import Badge, { StatusBadge } from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import CategoryIcon from '@/components/ui/CategoryIcon'
 import { Input } from '@/components/ui/Field'
+import LoadState from '@/components/ui/LoadState'
 import { EmptyState, PageHeader } from '@/components/ui/Misc'
 import Modal from '@/components/ui/Modal'
 import { Meter } from '@/components/ui/Progress'
 import Tabs from '@/components/ui/Tabs'
-import Avatar from '@/components/ui/Avatar'
 import { useToast } from '@/context/ToastContext'
-import { candidateApplications, employerJobs } from '@/data/jobs'
+import { candidateApplications, deleteMockJob, employerJobs, upsertMockJob } from '@/data/jobs'
 import { workerById } from '@/data/workers'
+import { isMockMode } from '@/lib/api'
+import { useDebouncedValue, useResource } from '@/lib/useResource'
 import { formatINR, timeAgo } from '@/lib/utils'
 
 export default function MyJobs() {
   const toast = useToast()
-  const [items, setItems] = useState(employerJobs)
+  const [mockItems, setMockItems] = useState(() => [...employerJobs])
   const [tab, setTab] = useState('active')
   const [query, setQuery] = useState('')
+  const debouncedQuery = useDebouncedValue(query, 250)
   const [deleting, setDeleting] = useState(null)
+  const [busyId, setBusyId] = useState(null)
 
-  const counts = {
-    active: items.filter((j) => j.status === 'active').length,
-    draft: items.filter((j) => j.status === 'draft').length,
-    closed: items.filter((j) => j.status === 'closed').length,
-  }
-  const visible = items.filter(
-    (j) => j.status === tab && `${j.title} ${j.area} ${j.category}`.toLowerCase().includes(query.toLowerCase()),
+  const live = useResource(
+    () => (isMockMode ? Promise.resolve(null) : jobsApi.mine({ status: tab, q: debouncedQuery, limit: 100 })),
+    [tab, debouncedQuery],
   )
 
-  const setStatus = (job, status) => {
-    setItems((list) => list.map((j) => (j.id === job.id ? { ...j, status } : j)))
-    toast({ title: status === 'closed' ? 'Job closed' : 'Job reopened', description: job.title })
+  const items = useMemo(() => {
+    if (!isMockMode) return live.data?.jobs ?? []
+    return mockItems.filter(
+      (j) =>
+        j.status === tab &&
+        `${j.title} ${j.area} ${j.district} ${j.category}`.toLowerCase().includes(query.toLowerCase()),
+    )
+  }, [live.data, mockItems, tab, query])
+
+  const counts = useMemo(() => {
+    if (!isMockMode && live.data?.counts) return live.data.counts
+    return {
+      active: mockItems.filter((j) => j.status === 'active').length,
+      draft: mockItems.filter((j) => j.status === 'draft').length,
+      closed: mockItems.filter((j) => j.status === 'closed').length,
+    }
+  }, [live.data, mockItems])
+
+  const setStatus = async (job, status) => {
+    setBusyId(job.id)
+    try {
+      if (isMockMode) {
+        const updated = upsertMockJob({ ...job, status })
+        setMockItems((list) => list.map((j) => (j.id === job.id ? updated : j)))
+      } else {
+        await jobsApi.update(job.id, { status })
+        await live.reload()
+      }
+      toast({
+        title: status === 'closed' ? 'Job closed' : status === 'active' && job.status === 'draft' ? 'Job published' : 'Job reopened',
+        description: job.title,
+      })
+    } catch (err) {
+      toast({ tone: 'danger', title: 'Could not update status', description: err.message })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const confirmDelete = async () => {
+    if (!deleting) return
+    setBusyId(deleting.id)
+    try {
+      if (isMockMode) {
+        deleteMockJob(deleting.id)
+        setMockItems((list) => list.filter((j) => j.id !== deleting.id))
+      } else {
+        await jobsApi.remove(deleting.id)
+        await live.reload()
+      }
+      toast({ title: 'Job deleted', description: deleting.title })
+      setDeleting(null)
+    } catch (err) {
+      toast({ tone: 'danger', title: 'Could not delete job', description: err.message })
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -69,19 +125,27 @@ export default function MyJobs() {
         </div>
       </div>
 
-      {visible.length === 0 ? (
+      {!isMockMode && (live.loading || live.error) ? (
+        <LoadState loading={live.loading} error={live.error} onRetry={live.reload} />
+      ) : items.length === 0 ? (
         <Card>
           <EmptyState
             icon={Briefcase}
             title={`No ${tab} jobs`}
-            description="Jobs you post will appear here."
+            description={
+              query
+                ? 'Try clearing your search query.'
+                : 'Jobs you post will appear here.'
+            }
             action={<Button to="/employer/post-job">Post a job</Button>}
           />
         </Card>
       ) : (
         <div className="space-y-4">
-          {visible.map((job) => {
-            const applicants = candidateApplications.filter((c) => c.jobId === job.id)
+          {items.map((job) => {
+            const applicants = isMockMode ? candidateApplications.filter((c) => c.jobId === job.id) : []
+            const jobTypeLabel = JOB_TYPE_LABELS[job.jobType || 'daily']
+            const isBusy = busyId === job.id
             return (
               <Card key={job.id} className="p-4 sm:p-5">
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
@@ -91,14 +155,17 @@ export default function MyJobs() {
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-bold text-ink">{job.title}</h3>
                         <StatusBadge status={job.status} />
+                        {jobTypeLabel && <Badge tone="neutral">{jobTypeLabel}</Badge>}
+                        {job.urgent && <Badge tone="saffron">Urgent</Badge>}
                       </div>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
                         <span className="flex items-center gap-1">
                           <MapPin size={14} className="text-muted" /> {job.area}
+                          {job.district ? `, ${job.district}` : ''}
                         </span>
                         <span>{formatINR(job.wage)}/day</span>
                         <span>{job.duration}</span>
-                        <span className="text-muted">Posted {timeAgo(job.postedAt)}</span>
+                        <span className="text-muted">Posted {timeAgo(job.postedAt || job.createdAt)}</span>
                       </p>
                     </div>
                   </div>
@@ -109,7 +176,7 @@ export default function MyJobs() {
                         {applicants.slice(0, 3).map((a) => (
                           <Avatar
                             key={a.id}
-                            name={workerById[a.workerId].name}
+                            name={workerById[a.workerId]?.name || 'Worker'}
                             size={30}
                             className="rounded-full ring-2 ring-surface"
                           />
@@ -121,7 +188,7 @@ export default function MyJobs() {
                         )}
                       </div>
                       <div className="text-sm">
-                        <p className="font-bold text-ink">{job.applicants}</p>
+                        <p className="font-bold text-ink">{job.applicants ?? 0}</p>
                         <p className="text-xs text-muted">applicants</p>
                       </div>
                     </div>
@@ -149,11 +216,11 @@ export default function MyJobs() {
                       Edit
                     </Button>
                     {job.status === 'active' ? (
-                      <Button size="sm" variant="ghost" icon={Power} onClick={() => setStatus(job, 'closed')}>
+                      <Button size="sm" variant="ghost" icon={Power} loading={isBusy} onClick={() => setStatus(job, 'closed')}>
                         Close
                       </Button>
                     ) : (
-                      <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => setStatus(job, 'active')}>
+                      <Button size="sm" variant="ghost" icon={RotateCcw} loading={isBusy} onClick={() => setStatus(job, 'active')}>
                         {job.status === 'draft' ? 'Publish' : 'Reopen'}
                       </Button>
                     )}
@@ -161,6 +228,7 @@ export default function MyJobs() {
                       size="icon-sm"
                       variant="danger-soft"
                       aria-label={`Delete ${job.title}`}
+                      disabled={isBusy}
                       onClick={() => setDeleting(job)}
                     >
                       <Trash2 size={16} />
@@ -175,24 +243,16 @@ export default function MyJobs() {
 
       <Modal
         open={Boolean(deleting)}
-        onClose={() => setDeleting(null)}
+        onClose={() => !busyId && setDeleting(null)}
         title="Delete this job?"
         description={deleting?.title}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleting(null)}>
+            <Button variant="ghost" disabled={Boolean(busyId)} onClick={() => setDeleting(null)}>
               Cancel
             </Button>
-            <Button
-              variant="danger"
-              icon={Trash2}
-              onClick={() => {
-                setItems((list) => list.filter((j) => j.id !== deleting.id))
-                toast({ title: 'Job deleted', description: deleting.title })
-                setDeleting(null)
-              }}
-            >
+            <Button variant="danger" icon={Trash2} loading={Boolean(busyId)} onClick={confirmDelete}>
               Delete
             </Button>
           </>

@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { CalendarCheck, Check, ClipboardList, Eye, MessageSquare, Search, Undo2 } from 'lucide-react'
+import { jobsApi } from '@/api/jobs'
 import { StatusBadge } from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import CategoryIcon from '@/components/ui/CategoryIcon'
+import LoadState from '@/components/ui/LoadState'
 import { EmptyState, PageHeader } from '@/components/ui/Misc'
 import Modal from '@/components/ui/Modal'
 import Tabs from '@/components/ui/Tabs'
@@ -13,6 +15,8 @@ import { jobById, workerApplications } from '@/data/jobs'
 import { workerProfile } from '@/data/workers'
 import { assessJob } from '@/features/ai/engine/fraud'
 import { scoreJob } from '@/features/ai/engine/recommend'
+import { isMockMode } from '@/lib/api'
+import { useResource } from '@/lib/useResource'
 import { cn, formatINR, timeAgo } from '@/lib/utils'
 import JobDetail from './JobDetail'
 
@@ -60,10 +64,20 @@ function StageTracker({ stage }) {
 export default function Applications() {
   const toast = useToast()
   const navigate = useNavigate()
-  const [items, setItems] = useState(workerApplications)
+  const [mockItems, setMockItems] = useState(workerApplications)
   const [tab, setTab] = useState('all')
   const [withdrawing, setWithdrawing] = useState(null)
+  const [busy, setBusy] = useState(false)
   const [detail, setDetail] = useState({ open: false, match: null })
+
+  const live = useResource(() => (isMockMode ? Promise.resolve(null) : jobsApi.myApplications()), [])
+
+  const items = useMemo(() => {
+    if (isMockMode) return mockItems
+    return (live.data?.applications ?? []).filter((a) => Boolean(a.job))
+  }, [mockItems, live.data])
+
+  const jobFor = (app) => (isMockMode ? jobById[app.jobId] : app.job)
 
   const groups = {
     all: items,
@@ -73,13 +87,34 @@ export default function Applications() {
   }
   const visible = groups[tab]
 
-  const openJob = (job) =>
-    setDetail({ open: true, match: { ...scoreJob(workerProfile, job), fraud: assessJob(job), job } })
+  const openJob = (job) => {
+    if (!job) return
+    setDetail({
+      open: true,
+      match: isMockMode
+        ? { ...scoreJob(workerProfile, job), fraud: assessJob(job), job }
+        : { score: job.match?.score, distance: job.distanceKm, reasons: job.match?.reasons ?? [], fraud: job.fraud, job },
+    })
+  }
 
-  const confirmWithdraw = () => {
-    setItems((list) => list.filter((a) => a.id !== withdrawing.id))
-    toast({ title: 'Application withdrawn', description: jobById[withdrawing.jobId].title })
-    setWithdrawing(null)
+  const confirmWithdraw = async () => {
+    if (!withdrawing) return
+    setBusy(true)
+    try {
+      const targetJob = jobFor(withdrawing)
+      if (isMockMode) {
+        setMockItems((list) => list.filter((a) => a.id !== withdrawing.id))
+      } else {
+        await jobsApi.withdraw(withdrawing.jobId)
+        await live.reload()
+      }
+      toast({ title: 'Application withdrawn', description: targetJob?.title || '' })
+      setWithdrawing(null)
+    } catch (err) {
+      toast({ tone: 'danger', title: 'Could not withdraw', description: err.message })
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -106,7 +141,9 @@ export default function Applications() {
         ]}
       />
 
-      {visible.length === 0 ? (
+      {!isMockMode && (live.loading || live.error) ? (
+        <LoadState loading={live.loading} error={live.error} onRetry={live.reload} />
+      ) : visible.length === 0 ? (
         <Card>
           <EmptyState
             icon={ClipboardList}
@@ -118,7 +155,8 @@ export default function Applications() {
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {visible.map((app) => {
-            const job = jobById[app.jobId]
+            const job = jobFor(app)
+            if (!job) return null
             return (
               <Card key={app.id} className="flex flex-col p-4 sm:p-5">
                 <div className="flex items-start gap-3">
@@ -186,16 +224,16 @@ export default function Applications() {
 
       <Modal
         open={Boolean(withdrawing)}
-        onClose={() => setWithdrawing(null)}
+        onClose={() => !busy && setWithdrawing(null)}
         title="Withdraw application?"
-        description={withdrawing && jobById[withdrawing.jobId].title}
+        description={withdrawing && jobFor(withdrawing)?.title}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setWithdrawing(null)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setWithdrawing(null)}>
               Keep it
             </Button>
-            <Button variant="danger" onClick={confirmWithdraw}>
+            <Button variant="danger" loading={busy} onClick={confirmWithdraw}>
               Withdraw
             </Button>
           </>

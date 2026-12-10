@@ -18,6 +18,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react'
+import { jobsApi } from '@/api/jobs'
 import ChartCard, { ChartLegend, ChartTooltip } from '@/components/charts/ChartCard'
 import SegmentBar from '@/components/charts/SegmentBar'
 import {
@@ -33,7 +34,8 @@ import Avatar from '@/components/ui/Avatar'
 import Button from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import CategoryIcon from '@/components/ui/CategoryIcon'
-import { PageHeader } from '@/components/ui/Misc'
+import LoadState from '@/components/ui/LoadState'
+import { EmptyState, PageHeader } from '@/components/ui/Misc'
 import { Meter, ProgressRing } from '@/components/ui/Progress'
 import StatTile from '@/components/ui/StatTile'
 import { useAuth } from '@/context/AuthContext'
@@ -43,6 +45,8 @@ import { candidateApplications, employerHiringTrend, employerJobs, team } from '
 import { employerPayroll, payrollCycle } from '@/data/lifecycle'
 import { workerById, workers } from '@/data/workers'
 import { scoreCandidate } from '@/features/ai/engine/recommend'
+import { isMockMode } from '@/lib/api'
+import { useResource } from '@/lib/useResource'
 import { formatINR, greetingKey } from '@/lib/utils'
 
 export default function EmployerDashboard() {
@@ -51,7 +55,14 @@ export default function EmployerDashboard() {
   const toast = useToast()
   const [invited, setInvited] = useState(() => new Set())
 
-  const activeJobs = employerJobs.filter((j) => j.status === 'active')
+  const liveJobs = useResource(
+    () => (isMockMode ? Promise.resolve(null) : jobsApi.mine({ status: 'active', limit: 20 })),
+    [],
+  )
+
+  const activeJobs = isMockMode
+    ? employerJobs.filter((j) => j.status === 'active')
+    : (liveJobs.data?.jobs ?? [])
   const newApplicants = candidateApplications.filter((c) => c.stage === 'new').length
   const onSite = team.filter((m) => m.today === 'present' || m.today === 'half').length
   const pending = employerPayroll.filter((p) => p.status === 'pending')
@@ -244,38 +255,49 @@ export default function EmployerDashboard() {
               </Button>
             }
           />
-          <ul className="mt-3 divide-y divide-line">
-            {activeJobs.map((job) => (
-              <li key={job.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <CategoryIcon category={job.category} size={42} />
-                  <div className="min-w-0">
-                    <p className="truncate font-bold text-ink">{job.title}</p>
-                    <p className="text-sm text-muted">
-                      {job.area} · {formatINR(job.wage)}/day · {job.applicants} applicants
-                    </p>
+          {!isMockMode && (liveJobs.loading || liveJobs.error) ? (
+            <LoadState compact loading={liveJobs.loading} error={liveJobs.error} onRetry={liveJobs.reload} />
+          ) : activeJobs.length === 0 ? (
+            <EmptyState
+              icon={Briefcase}
+              title="No active jobs yet"
+              description="Post your first job to start receiving applications from nearby workers."
+              action={<Button to="/employer/post-job">Post a job</Button>}
+            />
+          ) : (
+            <ul className="mt-3 divide-y divide-line">
+              {activeJobs.map((job) => (
+                <li key={job.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <CategoryIcon category={job.category} size={42} />
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-ink">{job.title}</p>
+                      <p className="text-sm text-muted">
+                        {job.area} · {formatINR(job.wage)}/day · {job.applicants} applicants
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-3 sm:w-64">
-                  <Meter
-                    value={job.hired}
-                    max={job.workersNeeded}
-                    tone={job.hired >= job.workersNeeded ? 'success' : 'brand'}
-                    label={`${job.hired} of ${job.workersNeeded} hired`}
-                  />
-                  <span className="shrink-0 text-sm font-bold text-ink tabular">
-                    {job.hired}/{job.workersNeeded}
-                  </span>
-                  <Link
-                    to={`/employer/candidates?job=${job.id}`}
-                    className="shrink-0 text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300"
-                  >
-                    Review
-                  </Link>
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <div className="flex items-center gap-3 sm:w-64">
+                    <Meter
+                      value={job.hired}
+                      max={job.workersNeeded}
+                      tone={job.hired >= job.workersNeeded ? 'success' : 'brand'}
+                      label={`${job.hired} of ${job.workersNeeded} hired`}
+                    />
+                    <span className="shrink-0 text-sm font-bold text-ink tabular">
+                      {job.hired}/{job.workersNeeded}
+                    </span>
+                    <Link
+                      to={`/employer/candidates?job=${job.id}`}
+                      className="shrink-0 text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300"
+                    >
+                      Review
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
 
         <Card className="p-5">

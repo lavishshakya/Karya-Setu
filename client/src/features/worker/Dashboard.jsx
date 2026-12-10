@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
@@ -15,11 +15,14 @@ import {
   Star,
   TrendingUp,
 } from 'lucide-react'
+import { jobsApi } from '@/api/jobs'
 import ChartCard, { ChartTooltip } from '@/components/charts/ChartCard'
 import { SERIES, barCursor, barProps, gridProps, xAxisProps, yAxisProps } from '@/components/charts/chartTheme'
 import { StatusBadge } from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
+import LoadState from '@/components/ui/LoadState'
+import { EmptyState } from '@/components/ui/Misc'
 import { ProgressRing } from '@/components/ui/Progress'
 import StatTile from '@/components/ui/StatTile'
 import { useAuth } from '@/context/AuthContext'
@@ -29,6 +32,8 @@ import { jobById, jobs, workerApplications } from '@/data/jobs'
 import { workerMonthlyEarnings, workerPayments } from '@/data/lifecycle'
 import { workerProfile } from '@/data/workers'
 import { recommendJobs } from '@/features/ai/engine/recommend'
+import { api, isMockMode } from '@/lib/api'
+import { useResource } from '@/lib/useResource'
 import { cn, formatINR, formatINRCompact, greetingKey } from '@/lib/utils'
 import JobCard from './JobCard'
 import JobDetail from './JobDetail'
@@ -46,29 +51,78 @@ export default function WorkerDashboard() {
   const { t, lang } = useLang()
   const toast = useToast()
   const navigate = useNavigate()
-  const [available, setAvailable] = useState(true)
-  const [applied, setApplied] = useState(() => new Set(workerApplications.map((a) => a.jobId)))
+  const [available, setAvailable] = useState(user.available ?? true)
+  const [applied, setApplied] = useState(() =>
+    isMockMode ? new Set(workerApplications.map((a) => a.jobId)) : new Set(),
+  )
+  const [applyingId, setApplyingId] = useState(null)
   const [detail, setDetail] = useState({ open: false, match: null })
+  const [liveProfile, setLiveProfile] = useState(null)
 
-  // Recommendations the worker hasn't applied to yet, computed once per visit.
-  const recommendations = useMemo(
-    () =>
-      recommendJobs(workerProfile, jobs)
-        .filter((r) => !workerApplications.some((a) => a.jobId === r.job.id))
-        .slice(0, 3),
+  const liveRecs = useResource(
+    () => (isMockMode ? Promise.resolve(null) : jobsApi.recommended({ limit: 3, excludeApplied: 'true' })),
     [],
   )
 
+  useEffect(() => {
+    if (isMockMode) return undefined
+    let cancelled = false
+    Promise.allSettled([api('/users/me/profile'), jobsApi.myApplications()]).then(([profRes, appsRes]) => {
+      if (cancelled) return
+      if (profRes.status === 'fulfilled' && profRes.value?.profile) {
+        setLiveProfile(profRes.value.profile)
+        setAvailable(Boolean(profRes.value.profile.available))
+      }
+      if (appsRes.status === 'fulfilled' && Array.isArray(appsRes.value?.appliedJobIds)) {
+        setApplied(new Set(appsRes.value.appliedJobIds))
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Recommendations the worker hasn't applied to yet.
+  const recommendations = useMemo(() => {
+    if (!isMockMode) {
+      return (liveRecs.data?.jobs ?? []).map((job) => ({
+        job,
+        score: job.match?.score ?? 0,
+        distance: job.distanceKm ?? job.match?.distance ?? null,
+        reasons: job.match?.reasons ?? [],
+        fraud: job.fraud,
+      }))
+    }
+    return recommendJobs(workerProfile, jobs)
+      .filter((r) => !workerApplications.some((a) => a.jobId === r.job.id))
+      .slice(0, 3)
+  }, [liveRecs.data])
+
+  const activeProfile = isMockMode ? workerProfile : liveProfile || { ...workerProfile, verification: { phone: Boolean(user.phoneVerified), aadhaar: Boolean(user.verified), skills: false, bank: false, police: 'none' }, rating: 0, reviews: 0, workerId: user.workerId || 'KS-NEW' }
   const [prevMonth, lastMonth] = workerMonthlyEarnings.slice(-2)
   const earningsDelta = Math.round(((lastMonth.earned - prevMonth.earned) / prevMonth.earned) * 100)
   const activeApps = workerApplications.filter((a) => ['applied', 'viewed', 'shortlisted'].includes(a.stage))
-  const verification = Object.entries(workerProfile.verification)
-  const strength = Math.round((verification.filter(([, ok]) => ok).length / verification.length) * 100)
+  const verification = Object.entries(activeProfile.verification || workerProfile.verification)
+  const strength = Math.round((verification.filter(([, ok]) => ok === true || ok === 'verified').length / verification.length) * 100)
   const hiredJob = jobById[workerApplications.find((a) => a.stage === 'hired').jobId]
 
-  const apply = (job) => {
-    setApplied((s) => new Set(s).add(job.id))
-    toast({ title: `Applied to ${job.employer.name}`, description: "We'll notify you as soon as they respond." })
+  const apply = async (job) => {
+    if (isMockMode) {
+      setApplied((s) => new Set(s).add(job.id))
+      toast({ title: `Applied to ${job.employer.name}`, description: "We'll notify you as soon as they respond." })
+      return
+    }
+    setApplyingId(job.id)
+    try {
+      await jobsApi.apply(job.id)
+      setApplied((s) => new Set(s).add(job.id))
+      toast({ title: `Applied to ${job.employer?.name || 'employer'}`, description: "We'll notify you as soon as they respond." })
+    } catch (err) {
+      if (err.status === 409) setApplied((s) => new Set(s).add(job.id))
+      toast({ tone: 'danger', title: 'Could not apply', description: err.message })
+    } finally {
+      setApplyingId(null)
+    }
   }
 
   const [now] = useState(() => new Date())
@@ -102,11 +156,21 @@ export default function WorkerDashboard() {
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  setAvailable((a) => !a)
+                onClick={async () => {
+                  const nextAvail = !available
+                  setAvailable(nextAvail)
+                  if (!isMockMode) {
+                    try {
+                      await api('/users/me/profile', { method: 'PATCH', body: { available: nextAvail } })
+                    } catch (err) {
+                      setAvailable(!nextAvail)
+                      toast({ tone: 'danger', title: 'Could not update availability', description: err.message })
+                      return
+                    }
+                  }
                   toast({
                     tone: 'info',
-                    title: available ? 'Marked as not taking work' : 'You are visible to employers again',
+                    title: nextAvail ? 'You are visible to employers again' : 'Marked as not taking work',
                   })
                 }}
                 aria-pressed={available}
@@ -131,7 +195,7 @@ export default function WorkerDashboard() {
                 to="/worker/id"
                 className="flex h-10 items-center gap-2 rounded-full bg-white/10 px-4 text-sm font-semibold ring-1 ring-white/20 transition hover:bg-white/15"
               >
-                <QrCode size={16} /> {workerProfile.workerId}
+                <QrCode size={16} /> {activeProfile.workerId}
               </Link>
             </div>
           </div>
@@ -168,15 +232,15 @@ export default function WorkerDashboard() {
         />
         <StatTile
           label="Active applications"
-          value={activeApps.length}
-          footer={`${activeApps.filter((a) => a.stage === 'shortlisted').length} shortlisted`}
+          value={isMockMode ? activeApps.length : applied.size}
+          footer={isMockMode ? `${activeApps.filter((a) => a.stage === 'shortlisted').length} shortlisted` : 'submitted on Karya Setu'}
           icon={ClipboardList}
           tone="sky"
         />
         <StatTile
           label="Your rating"
-          value={`${workerProfile.rating} ★`}
-          footer={`from ${workerProfile.reviews} employer reviews`}
+          value={`${activeProfile.rating} ★`}
+          footer={`from ${activeProfile.reviews} employer reviews`}
           icon={Star}
           tone="saffron"
         />
@@ -194,18 +258,32 @@ export default function WorkerDashboard() {
             {t('common.viewAll')}
           </Button>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {recommendations.map((r) => (
-            <JobCard
-              key={r.job.id}
-              job={r.job}
-              match={r}
-              applied={applied.has(r.job.id)}
-              onApply={() => apply(r.job)}
-              onOpen={() => setDetail({ open: true, match: r })}
+        {!isMockMode && (liveRecs.loading || liveRecs.error) ? (
+          <LoadState compact loading={liveRecs.loading} error={liveRecs.error} onRetry={liveRecs.reload} />
+        ) : recommendations.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={Sparkles}
+              title="No new recommendations right now"
+              description="Browse all available jobs or update your skills and travel radius."
+              action={<Button to="/worker/jobs">Browse all jobs</Button>}
             />
-          ))}
-        </div>
+          </Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {recommendations.map((r) => (
+              <JobCard
+                key={r.job.id}
+                job={r.job}
+                match={r}
+                applied={applied.has(r.job.id)}
+                applying={applyingId === r.job.id}
+                onApply={() => apply(r.job)}
+                onOpen={() => setDetail({ open: true, match: r })}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -310,6 +388,7 @@ export default function WorkerDashboard() {
         job={detail.match?.job}
         match={detail.match}
         applied={detail.match && applied.has(detail.match.job.id)}
+        applying={detail.match && applyingId === detail.match.job.id}
         onApply={() => apply(detail.match.job)}
         onMessage={() => navigate('/worker/messages')}
         onClose={() => setDetail((d) => ({ ...d, open: false }))}

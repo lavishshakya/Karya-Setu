@@ -18,6 +18,8 @@ export const JOB_CATEGORIES = [
   'Loader',
 ]
 
+export const JOB_TYPES = ['daily', 'contract', 'monthly', 'seasonal']
+
 export const employers = {
   sharma: { id: 'e-2001', name: 'Sharma Constructions', verified: true, rating: 4.6 },
   balaji: { id: 'e-2002', name: 'Shree Balaji Builders', verified: true, rating: 4.4 },
@@ -37,6 +39,7 @@ export const jobs = [
     id: 'j-301',
     title: 'Mason for G+3 residential building',
     category: 'Mason',
+    jobType: 'contract',
     employer: employers.sharma,
     area: 'Malviya Nagar',
     district: 'Jaipur',
@@ -60,6 +63,7 @@ export const jobs = [
     id: 'j-302',
     title: 'Tile fitter for villa bathrooms',
     category: 'Tile fitter',
+    jobType: 'daily',
     employer: employers.pinkcity,
     area: 'Vaishali Nagar',
     district: 'Jaipur',
@@ -83,6 +87,7 @@ export const jobs = [
     id: 'j-303',
     title: 'Electrician for commercial wiring',
     category: 'Electrician',
+    jobType: 'contract',
     employer: employers.rathore,
     area: 'C-Scheme',
     district: 'Jaipur',
@@ -105,6 +110,7 @@ export const jobs = [
     id: 'j-304',
     title: 'Helpers for shuttering work',
     category: 'Helper',
+    jobType: 'daily',
     employer: employers.balaji,
     area: 'Jagatpura',
     district: 'Jaipur',
@@ -172,6 +178,7 @@ export const jobs = [
     id: 'j-307',
     title: 'Farm workers for wheat sowing',
     category: 'Farm worker',
+    jobType: 'seasonal',
     employer: employers.greenleaf,
     area: 'Bassi',
     district: 'Jaipur',
@@ -194,6 +201,7 @@ export const jobs = [
     id: 'j-308',
     title: 'Welder for fabrication unit',
     category: 'Welder',
+    jobType: 'monthly',
     employer: employers.steel,
     area: 'Sitapura',
     district: 'Jaipur',
@@ -282,6 +290,7 @@ export const jobs = [
     id: 'j-312',
     title: 'Cook for factory canteen',
     category: 'Cook',
+    jobType: 'monthly',
     employer: employers.royal,
     area: 'Vidhyadhar Nagar',
     district: 'Jaipur',
@@ -304,6 +313,7 @@ export const jobs = [
     id: 'j-313',
     title: 'Security guard, night shift',
     category: 'Security guard',
+    jobType: 'monthly',
     employer: employers.safehands,
     area: 'Jhotwara',
     district: 'Jaipur',
@@ -482,6 +492,36 @@ export const jobById = Object.fromEntries(jobs.map((j) => [j.id, j]))
 
 /** Jobs owned by the signed-in demo employer. */
 export const employerJobs = jobs.filter((j) => j.employer.id === employers.sharma.id)
+
+export function upsertMockJob(job) {
+  const existingIdx = jobs.findIndex((j) => j.id === job.id)
+  if (existingIdx >= 0) {
+    jobs[existingIdx] = { ...jobs[existingIdx], ...job }
+    jobById[job.id] = jobs[existingIdx]
+    const empIdx = employerJobs.findIndex((j) => j.id === job.id)
+    if (empIdx >= 0) employerJobs[empIdx] = jobs[existingIdx]
+    return jobs[existingIdx]
+  }
+  const created = {
+    hired: 0,
+    applicants: 0,
+    postedAt: new Date().toISOString(),
+    jobType: 'daily',
+    ...job,
+  }
+  jobs.unshift(created)
+  jobById[created.id] = created
+  if (created.employer?.id === employers.sharma.id) employerJobs.unshift(created)
+  return created
+}
+
+export function deleteMockJob(id) {
+  const idx = jobs.findIndex((j) => j.id === id)
+  if (idx >= 0) jobs.splice(idx, 1)
+  delete jobById[id]
+  const empIdx = employerJobs.findIndex((j) => j.id === id)
+  if (empIdx >= 0) employerJobs.splice(empIdx, 1)
+}
 
 /** The demo worker's applications. stage: applied → viewed → shortlisted → hired | rejected */
 export const workerApplications = [
