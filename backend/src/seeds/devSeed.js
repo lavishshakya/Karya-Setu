@@ -89,6 +89,7 @@ async function run() {
       expectedWage: 750,
       area: 'Mansarovar',
       district: 'Jaipur',
+      location: { type: 'Point', coordinates: [75.7568, 26.8701] },
       about: 'Mason with 9 years on residential and commercial sites across Jaipur.',
       verification: { phone: true, aadhaar: true, skills: true, bank: true, police: 'none' },
       rating: 4.8,
