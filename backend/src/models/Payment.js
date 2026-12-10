@@ -62,7 +62,7 @@ const paymentSchema = new mongoose.Schema(
   { timestamps: true },
 )
 
-paymentSchema.pre('validate', function computeAmounts(next) {
+paymentSchema.pre('validate', function computeAmounts() {
   this.gross = Math.round((this.days || 0) * (this.rate || 0))
   this.deductions = Math.round(this.deductions || 0)
   this.net = this.gross - this.deductions
@@ -72,7 +72,6 @@ paymentSchema.pre('validate', function computeAmounts(next) {
   if (this.periodStart && this.periodEnd && this.periodEnd < this.periodStart) {
     this.invalidate('periodEnd', 'Period end must be on or after period start.')
   }
-  next()
 })
 
 paymentSchema.index({ employerId: 1, periodEnd: -1 })
