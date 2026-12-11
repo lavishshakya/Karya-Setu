@@ -5,10 +5,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import bcrypt from 'bcryptjs'
 import { ActivityLog } from '../models/ActivityLog.js'
+import { Attendance } from '../models/Attendance.js'
 import { Complaint, SLA_HOURS } from '../models/Complaint.js'
 import { nextSequence } from '../models/Counter.js'
 import { EmployerProfile } from '../models/EmployerProfile.js'
 import { Job } from '../models/Job.js'
+import { JobApplication } from '../models/JobApplication.js'
 import { PanchayatEvent } from '../models/PanchayatEvent.js'
 import { PanchayatMember } from '../models/PanchayatMember.js'
 import { DEFAULT_DUE_DAYS, Payment } from '../models/Payment.js'
@@ -589,6 +591,86 @@ export async function seedDemoData({ config, users, password }) {
       })
     }
     summary.push(`${await Job.countDocuments()} jobs`)
+  }
+
+  // ---- Applications & Attendance -----------------------------------------------------------
+  if (!(await JobApplication.exists({}))) {
+    const masonJob = await Job.findOne({ title: 'Mason for G+3 residential building' })
+    const barBenderJob = await Job.findOne({ title: 'Bar bender & steel fixer' })
+    const closedRoadJob = await Job.findOne({ title: 'Labour for road repair' })
+    const duplexJob = await Job.findOne({ title: 'Plastering for duplex villas' })
+    const tileJob = await Job.findOne({ title: 'Tile fitter for villa bathrooms' })
+
+    const createdApps = []
+    const addApp = async (job, worker, stage, extras = {}) => {
+      if (!job || !worker) return null
+      const app = await JobApplication.create({
+        jobId: job._id,
+        workerId: worker._id,
+        employerId: job.employerId,
+        stage,
+        matchScore: extras.matchScore ?? 86,
+        remarks: extras.remarks ?? '',
+        shortlistedAt: stage === 'shortlisted' || stage === 'hired' ? daysAgo(4) : null,
+        acceptedAt: stage === 'hired' ? daysAgo(extras.acceptedDaysAgo ?? 3) : null,
+        rejectedAt: stage === 'rejected' ? daysAgo(2) : null,
+        completedAt: extras.completedAt ?? null,
+        reviewedBy: stage === 'applied' ? null : job.employerId,
+        statusHistory: [{ stage, at: daysAgo(extras.acceptedDaysAgo ?? 3), byId: job.employerId, byRole: 'employer', remark: extras.remarks ?? '' }],
+      })
+      await Job.updateOne({ _id: job._id }, { $inc: { applicantsCount: 1 } })
+      createdApps.push(app)
+      return app
+    }
+
+    const rameshMasonApp = await addApp(masonJob, ramesh, 'hired', { matchScore: 94, acceptedDaysAgo: 7, remarks: 'Senior mason lead' })
+    await addApp(masonJob, suresh, 'shortlisted', { matchScore: 76, remarks: 'Good site helper experience' })
+    await addApp(masonJob, sunita, 'applied', { matchScore: 68 })
+    await addApp(barBenderJob, suresh, 'hired', { matchScore: 81, acceptedDaysAgo: 5, remarks: 'Assigned to Jagatpura site' })
+    await addApp(duplexJob, ramesh, 'shortlisted', { matchScore: 91, remarks: 'Call for site visit' })
+    await addApp(tileJob, ramesh, 'applied', { matchScore: 84 })
+    await addApp(tileJob, suresh, 'rejected', { matchScore: 45, remarks: 'Requires 2+ years tiling experience' })
+    const rameshClosedApp = await addApp(closedRoadJob, ramesh, 'hired', {
+      matchScore: 82,
+      acceptedDaysAgo: 22,
+      completedAt: daysAgo(15),
+      remarks: 'Completed project on time',
+    })
+
+    summary.push(`${createdApps.length} job applications`)
+
+    if (!(await Attendance.exists({}))) {
+      let attCount = 0
+      const markDay = async (app, daysBack, status, checkIn = '08:05', note = '') => {
+        if (!app) return
+        const d = atMidnight(daysAgo(daysBack))
+        const ymd = d.toISOString().slice(0, 10)
+        await Attendance.create({
+          jobId: app.jobId,
+          workerId: app.workerId,
+          employerId: app.employerId,
+          applicationId: app._id,
+          date: ymd,
+          workDate: d,
+          status,
+          checkIn: status === 'absent' ? '' : checkIn,
+          hoursWorked: status === 'present' ? 8 : status === 'half' ? 4 : 0,
+          note,
+          markedBy: app.employerId,
+          markedByRole: 'employer',
+          history: [{ status, note: note || 'Marked on site', at: d, byId: app.employerId, byRole: 'employer' }],
+        })
+        attCount += 1
+      }
+
+      for (const [d, st] of [[6, 'present'], [5, 'present'], [4, 'present'], [3, 'absent'], [2, 'present'], [1, 'present']]) {
+        await markDay(rameshMasonApp, d, st, '08:02', st === 'absent' ? 'Personal leave' : '')
+      }
+      for (const [d, st] of [[21, 'present'], [20, 'present'], [19, 'present'], [18, 'present'], [17, 'half'], [16, 'present']]) {
+        await markDay(rameshClosedApp, d, st, '07:55')
+      }
+      summary.push(`${attCount} attendance records`)
+    }
   }
 
   return {

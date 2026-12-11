@@ -180,6 +180,9 @@ describe('Jobs: CRUD, authz, search/filter, nearby geolocation & recommendations
     assert.equal(updated.body.job.wage, 850)
     assert.equal(updated.body.job.urgent, true)
     assert.equal(updated.body.job.status, 'closed')
+    assert.equal(updated.body.job.jobType, 'contract')
+    assert.equal(updated.body.job.workersNeeded, 5)
+    assert.deepEqual(updated.body.job.perks, ['Weekly payment', 'Safety gear'])
 
     // Closed job hidden from workers on GET /api/jobs/:id
     const workerViewClosed = await request(app).get(`/api/jobs/${job.id}`).set(as('worker'))
