@@ -136,6 +136,6 @@ Routing lives in [`client/src/App.jsx`](client/src/App.jsx); per-role navigation
 
 ## Roadmap
 
-- **Backend**: Jobs, applications and attendance APIs (auth, payments, complaints, admin and panchayat are live; see [`docs/`](docs/)).
-- **AI upgrades**: replace the rule-based engines (wage, recommendations, fraud, chatbot) with trained models / an LLM endpoint, keeping the same response shapes.
-- **Production maps**: swap the keyless OpenStreetMap tiles for a keyed provider.
+- **Backend**: Jobs, Applications and Attendance APIs (auth, payments, complaints, admin and panchayat are live; see [`docs/`](docs/)).
+- **AI upgrades**: Replace the rule-based engines (wage, recommendations, fraud, chatbot) with trained models / an LLM endpoint, keeping the same response shapes.
+- **Production maps**: Swap the keyless OpenStreetMap tiles for a keyed provider.
