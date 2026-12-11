@@ -1,6 +1,6 @@
 import mongoose from 'mongoose'
 
-export const ACTIVITY_TYPES = ['user', 'verify', 'dispute', 'payment', 'panchayat', 'job']
+export const ACTIVITY_TYPES = ['user', 'verify', 'dispute', 'payment', 'panchayat', 'job', 'application', 'attendance']
 
 // Audit trail of platform actions, shown as the admin dashboard's activity feed.
 const activityLogSchema = new mongoose.Schema(
