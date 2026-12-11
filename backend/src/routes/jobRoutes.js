@@ -8,6 +8,12 @@ import { JobApplication } from '../models/JobApplication.js'
 import { User } from '../models/User.js'
 import { WorkerProfile } from '../models/WorkerProfile.js'
 import {
+  accumulateStats,
+  hydrateApplications,
+  serializeApplication,
+  statusInfoFor,
+} from '../services/applicationService.js'
+import {
   assessJobPosting,
   coordsToLatLng,
   extractSearchTokens,
@@ -24,32 +30,45 @@ const locationInputSchema = z.object({
   lng: z.coerce.number().min(-180).max(180),
 })
 
+const jobBaseFields = {
+  title: z.string().trim().min(6, 'Job title must be at least 6 characters.').max(140),
+  category: z.enum(JOB_CATEGORIES),
+  jobType: z.enum(JOB_TYPES),
+  description: z.string().trim().min(15, 'Description must be at least 15 characters.').max(3000),
+  area: z.string().trim().min(2, 'Area or locality is required.').max(120),
+  district: z.string().trim().min(2, 'District is required.').max(80),
+  location: locationInputSchema,
+  wage: z.coerce.number().int('Daily wage must be a whole number.').min(100, 'Daily wage must be at least ₹100.').max(100000),
+  duration: z.string().trim().min(1).max(60),
+  shift: z.string().trim().min(1).max(60),
+  startDate: z.coerce.date().optional(),
+  workersNeeded: z.coerce.number().int().min(1, 'At least 1 worker is required.').max(500),
+  skills: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  experience: z.string().trim().max(60),
+  perks: z.array(z.string().trim().min(1).max(80)).max(15),
+  urgent: z.boolean(),
+}
+
 const createJobSchema = z
   .object({
-    title: z.string().trim().min(6, 'Job title must be at least 6 characters.').max(140),
-    category: z.enum(JOB_CATEGORIES),
-    jobType: z.enum(JOB_TYPES).default('daily'),
-    description: z.string().trim().min(15, 'Description must be at least 15 characters.').max(3000),
-    area: z.string().trim().min(2, 'Area or locality is required.').max(120),
-    district: z.string().trim().min(2, 'District is required.').max(80).default('Jaipur'),
-    location: locationInputSchema,
-    wage: z.coerce.number().int('Daily wage must be a whole number.').min(100, 'Daily wage must be at least ₹100.').max(100000),
-    duration: z.string().trim().min(1).max(60).default('1 month'),
-    shift: z.string().trim().min(1).max(60).default('8 AM – 6 PM'),
-    startDate: z.coerce.date().optional(),
-    workersNeeded: z.coerce.number().int().min(1, 'At least 1 worker is required.').max(500).default(1),
-    skills: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
-    experience: z.string().trim().max(60).default('Any'),
-    perks: z.array(z.string().trim().min(1).max(80)).max(15).default([]),
-    urgent: z.boolean().default(false),
+    ...jobBaseFields,
+    jobType: jobBaseFields.jobType.default('daily'),
+    district: jobBaseFields.district.default('Jaipur'),
+    duration: jobBaseFields.duration.default('1 month'),
+    shift: jobBaseFields.shift.default('8 AM – 6 PM'),
+    workersNeeded: jobBaseFields.workersNeeded.default(1),
+    experience: jobBaseFields.experience.default('Any'),
+    perks: jobBaseFields.perks.default([]),
+    urgent: jobBaseFields.urgent.default(false),
     status: z.enum(['active', 'draft']).default('active'),
   })
   .strict()
 
-const updateJobSchema = createJobSchema
-  .extend({
-    status: z.enum(JOB_STATUSES).optional(),
-    hired: z.coerce.number().int().min(0).max(500).optional(),
+const updateJobSchema = z
+  .object({
+    ...jobBaseFields,
+    status: z.enum(JOB_STATUSES),
+    hired: z.coerce.number().int().min(0).max(500),
   })
   .partial()
   .strict()
@@ -173,7 +192,7 @@ async function getWorkerContext(req) {
   if (req.user.role !== 'worker') return { workerProfile: null, appliedSet: new Set() }
   const [workerProfile, apps] = await Promise.all([
     WorkerProfile.findOne({ userId: req.user.id }),
-    JobApplication.find({ workerId: req.user.id }).select('jobId'),
+    JobApplication.find({ workerId: req.user.id, stage: { $ne: 'withdrawn' } }).select('jobId'),
   ])
   return {
     workerProfile,
@@ -467,20 +486,33 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
     requireRole('worker'),
     asyncHandler(async (req, res) => {
       const apps = await JobApplication.find({ workerId: req.user.id }).sort({ createdAt: -1 })
-      const jobIds = apps.map((a) => a.jobId)
-      const jobDocs = jobIds.length ? await Job.find({ _id: { $in: jobIds } }) : []
-      const jobsMap = new Map(jobDocs.map((j) => [String(j._id), serializeJob(j)]))
+      const hydrated = await hydrateApplications(apps, { includeEmployer: true })
       res.status(200).json({
-        applications: apps.map((a) => ({
-          id: String(a._id),
-          jobId: String(a.jobId),
-          stage: a.stage,
-          matchScore: a.matchScore,
-          appliedAt: a.createdAt,
-          updatedAt: a.updatedAt,
-          job: jobsMap.get(String(a.jobId)) || null,
-        })),
-        appliedJobIds: apps.map((a) => String(a.jobId)),
+        applications: hydrated,
+        appliedJobIds: apps.filter((a) => a.stage !== 'withdrawn').map((a) => String(a.jobId)),
+      })
+    }),
+  )
+
+  // GET /api/jobs/:id/applicants — Employer/Admin retrieves applicants for a specific job
+  router.get(
+    '/:id/applicants',
+    requireRole('employer', 'admin'),
+    asyncHandler(async (req, res) => {
+      const jobId = assertObjectId(req.params.id, 'JOB_NOT_FOUND', 'Job not found.')
+      const jobFilter = req.user.role === 'admin' ? { _id: jobId } : { _id: jobId, employerId: req.user.id }
+      const job = await Job.findOne(jobFilter)
+      if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'Job not found.')
+
+      const [docs, statRows] = await Promise.all([
+        JobApplication.find({ jobId: job._id, stage: { $ne: 'withdrawn' } }).sort({ matchScore: -1, createdAt: -1 }),
+        JobApplication.aggregate([{ $match: { jobId: job._id } }, { $group: { _id: '$stage', count: { $sum: 1 } } }]),
+      ])
+
+      const applications = await hydrateApplications(docs, { includeWorker: true })
+      res.status(200).json({
+        applications,
+        stats: accumulateStats(statRows),
       })
     }),
   )
@@ -626,6 +658,17 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
       if (patch.status !== undefined) {
         job.status = patch.status
         if (wasDraft && patch.status === 'active') job.postedAt = new Date()
+        if (patch.status === 'closed') {
+          await JobApplication.updateMany(
+            { jobId: job._id, stage: 'hired', completedAt: null },
+            { $set: { completedAt: new Date() } },
+          )
+        } else if (patch.status === 'active') {
+          await JobApplication.updateMany(
+            { jobId: job._id, stage: 'hired' },
+            { $set: { completedAt: null } },
+          )
+        }
       }
 
       job.fraud = assessJobPosting({
@@ -672,31 +715,44 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
       }
 
       const existing = await JobApplication.findOne({ jobId: job._id, workerId: req.user.id })
-      if (existing) {
+      if (existing && existing.stage !== 'withdrawn') {
         throw new AppError(409, 'ALREADY_APPLIED', 'You have already applied to this job.')
       }
 
       const workerProfile = await WorkerProfile.findOne({ userId: req.user.id })
       const match = workerProfile ? scoreJobForWorker(workerProfile, job) : { score: 50 }
+      const now = new Date()
 
-      const app = await JobApplication.create({
-        jobId: job._id,
-        workerId: req.user.id,
-        employerId: job.employerId,
-        stage: 'applied',
-        matchScore: match.score,
-      })
+      let app
+      if (existing && existing.stage === 'withdrawn') {
+        existing.stage = 'applied'
+        existing.matchScore = match.score
+        existing.withdrawnAt = null
+        existing.rejectedAt = null
+        existing.remarks = ''
+        existing.statusHistory.push({
+          stage: 'applied',
+          at: now,
+          byId: req.user.id,
+          byRole: 'worker',
+          remark: 'Re-applied',
+        })
+        app = await existing.save()
+      } else {
+        app = await JobApplication.create({
+          jobId: job._id,
+          workerId: req.user.id,
+          employerId: job.employerId,
+          stage: 'applied',
+          matchScore: match.score,
+          statusHistory: [{ stage: 'applied', at: now, byId: req.user.id, byRole: 'worker', remark: 'Application submitted' }],
+        })
+      }
 
       await Job.updateOne({ _id: job._id }, { $inc: { applicantsCount: 1 } })
 
       res.status(201).json({
-        application: {
-          id: String(app._id),
-          jobId: String(app.jobId),
-          stage: app.stage,
-          matchScore: app.matchScore,
-          appliedAt: app.createdAt,
-        },
+        application: serializeApplication(app, { job: serializeJob(job) }),
       })
     }),
   )
@@ -709,14 +765,26 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
     asyncHandler(async (req, res) => {
       const id = assertObjectId(req.params.id, 'JOB_NOT_FOUND', 'Job not found.')
       const app = await JobApplication.findOne({ jobId: id, workerId: req.user.id })
-      if (!app) throw new AppError(404, 'APPLICATION_NOT_FOUND', 'Application not found.')
-      if (app.stage === 'hired') {
-        throw new AppError(409, 'CANNOT_WITHDRAW', 'Hired applications cannot be withdrawn.')
+      if (!app || app.stage === 'withdrawn') {
+        throw new AppError(404, 'APPLICATION_NOT_FOUND', 'Application not found.')
+      }
+      if (app.stage === 'hired' || app.stage === 'rejected') {
+        throw new AppError(409, 'CANNOT_WITHDRAW', 'Accepted or rejected applications cannot be withdrawn.')
       }
 
-      await JobApplication.deleteOne({ _id: app._id })
+      const now = new Date()
+      app.stage = 'withdrawn'
+      app.withdrawnAt = now
+      app.statusHistory.push({
+        stage: 'withdrawn',
+        at: now,
+        byId: req.user.id,
+        byRole: 'worker',
+        remark: `Withdrawn (${statusInfoFor('withdrawn').label})`,
+      })
+      await app.save()
       await Job.updateOne({ _id: id, applicantsCount: { $gt: 0 } }, { $inc: { applicantsCount: -1 } })
-      res.status(200).json({ withdrawn: true, jobId: String(id) })
+      res.status(200).json({ withdrawn: true, jobId: String(id), application: serializeApplication(app) })
     }),
   )
 

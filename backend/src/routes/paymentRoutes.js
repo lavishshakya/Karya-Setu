@@ -21,23 +21,30 @@ import { DAY, assertObjectId, paginated, parsePagination, searchRegex } from '..
 
 const halfDays = (v) => Number.isInteger(v * 2)
 
-const paymentFieldsSchema = z.object({
+const paymentBaseFields = {
   periodStart: z.coerce.date(),
   periodEnd: z.coerce.date(),
   days: z.coerce.number().min(0.5).max(31).refine(halfDays, 'Days must be in half-day steps.'),
   rate: z.coerce.number().int('Daily rate must be a whole number of rupees.').min(1).max(100000),
-  deductions: z.coerce.number().int().min(0).max(10000000).default(0),
-  method: z.enum(PAYMENT_METHODS).default('UPI'),
-  jobTitle: z.string().trim().max(140).default(''),
-  note: z.string().trim().max(300).default(''),
+  deductions: z.coerce.number().int().min(0).max(10000000),
+  method: z.enum(PAYMENT_METHODS),
+  jobTitle: z.string().trim().max(140),
+  note: z.string().trim().max(300),
   dueDate: z.coerce.date().optional(),
-})
+}
 
-const createSchema = paymentFieldsSchema
-  .extend({ workerCode: z.string().trim().min(4, 'Enter the worker’s Karya Setu ID.').max(64) })
+const createSchema = z
+  .object({
+    ...paymentBaseFields,
+    deductions: paymentBaseFields.deductions.default(0),
+    method: paymentBaseFields.method.default('UPI'),
+    jobTitle: paymentBaseFields.jobTitle.default(''),
+    note: paymentBaseFields.note.default(''),
+    workerCode: z.string().trim().min(4, 'Enter the worker’s Karya Setu ID.').max(64),
+  })
   .strict()
 
-const editSchema = paymentFieldsSchema.partial().strict()
+const editSchema = z.object(paymentBaseFields).partial().strict()
 
 const statusSchema = z
   .object({
