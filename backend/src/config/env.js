@@ -76,5 +76,7 @@ export function loadConfig(overrides = {}) {
     uploadDir,
     complaintUploadDir,
     maxUploadBytes: toInt(overrides.maxUploadBytes ?? process.env.MAX_UPLOAD_BYTES, 5 * 1024 * 1024),
+    rlServiceUrl: (overrides.rlServiceUrl ?? process.env.RL_SERVICE_URL ?? (isTest ? '' : 'http://127.0.0.1:8001')).trim(),
+    rlTimeoutMs: toInt(overrides.rlTimeoutMs ?? process.env.RL_TIMEOUT_MS, 1500),
   }
 }

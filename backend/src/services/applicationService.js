@@ -6,6 +6,7 @@ import { WorkerProfile } from '../models/WorkerProfile.js'
 import { AppError } from '../utils/errors.js'
 import { formatDisplayPhone } from '../utils/normalize.js'
 import { coordsToLatLng, haversineKm, serializeJob } from './jobIntelligence.js'
+import { recordRlEvent } from './rlService.js'
 
 const STAGE_TO_STATUS = {
   applied: { status: 'pending', label: 'Pending' },
@@ -224,6 +225,16 @@ export async function transitionApplicationStage({ application, nextStage, actor
   })
 
   await application.save()
+
+  if (nextStage === 'hired' || nextStage === 'rejected') {
+    await recordRlEvent({
+      workerId: application.workerId,
+      jobId: job._id,
+      eventType: nextStage === 'hired' ? 'accepted' : 'rejected',
+      policy: 'employer_review',
+      metadata: { category: job.category },
+    }).catch(() => {})
+  }
 
   await logActivity({
     type: 'application',

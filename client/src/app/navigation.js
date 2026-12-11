@@ -23,6 +23,7 @@ import {
   UsersRound,
   Wallet,
   Briefcase,
+  BrainCircuit,
 } from 'lucide-react'
 
 // Sidebar groups per role. `label` values are i18n keys; `mobile` lists the four
@@ -107,7 +108,13 @@ export const navigation = {
           item('/admin/payments', 'nav.payments', Wallet),
         ],
       },
-      { label: 'nav.insights', items: [item('/admin/analytics', 'nav.analytics', ChartColumn)] },
+      {
+        label: 'nav.insights',
+        items: [
+          item('/admin/analytics', 'nav.analytics', ChartColumn),
+          item('/admin/rl', 'nav.rlLab', BrainCircuit, { ai: true }),
+        ],
+      },
     ],
     mobile: ['/admin', '/admin/users', '/admin/fraud', '/admin/disputes'],
   },

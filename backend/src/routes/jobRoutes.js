@@ -22,6 +22,7 @@ import {
   scoreJobForWorker,
   serializeJob,
 } from '../services/jobIntelligence.js'
+import { rankJobsWithRlFallback, recordRlEvent } from '../services/rlService.js'
 import { AppError, asyncHandler } from '../utils/errors.js'
 import { assertObjectId, escapeRegex, paginated, parsePagination, searchRegex } from '../utils/query.js'
 
@@ -200,7 +201,7 @@ async function getWorkerContext(req) {
   }
 }
 
-export function createJobRouter(_config, { authenticate, requireRole, requireActiveAccount }) {
+export function createJobRouter(config, { authenticate, requireRole, requireActiveAccount }) {
   const router = Router()
   router.use(authenticate)
 
@@ -370,13 +371,14 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
     }),
   )
 
-  // GET /api/jobs/recommended — Personalized recommendations based on worker profile
+  // GET /api/jobs/recommended — Personalized RL recommendations with automatic rule-based fallback
   router.get(
     '/recommended',
     requireRole('worker'),
     asyncHandler(async (req, res) => {
       const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20))
       const excludeApplied = req.query.excludeApplied === 'true'
+      const requestedPolicy = typeof req.query.policy === 'string' && req.query.policy.trim() ? req.query.policy.trim() : 'double_dqn'
       const queryCoords = parseCoords(req.query)
 
       const [{ workerProfile, appliedSet }, activeDocs] = await Promise.all([
@@ -398,19 +400,32 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
       }
       const origin = queryCoords || coordsToLatLng(profile.location)
 
-      const scored = activeDocs
-        .filter((job) => !excludeApplied || !appliedSet.has(String(job._id)))
-        .map((job) => {
-          const match = scoreJobForWorker(profile, job, origin)
-          return {
-            job,
-            match,
-            distanceKm: match.distance !== null ? Math.round(match.distance * 10) / 10 : undefined,
-          }
-        })
-        .sort((a, b) => b.match.score - a.match.score)
+      const eligibleDocs = activeDocs.filter((job) => !excludeApplied || !appliedSet.has(String(job._id)))
+      const { ranked, meta: recommendationMeta } =
+        requestedPolicy === 'rule_based'
+          ? {
+              ranked: eligibleDocs
+                .map((job) => {
+                  const match = scoreJobForWorker(profile, job, origin)
+                  return {
+                    job,
+                    match,
+                    distanceKm: match.distance !== null ? Math.round(match.distance * 10) / 10 : undefined,
+                  }
+                })
+                .sort((a, b) => b.match.score - a.match.score),
+              meta: { engine: 'rule_based', rlUsed: false, fallbackReason: 'requested_rule_based' },
+            }
+          : await rankJobsWithRlFallback({
+              config,
+              workerUserId: req.user.id,
+              profile,
+              origin,
+              eligibleDocs,
+              modelName: requestedPolicy,
+            })
 
-      const jobs = scored.slice(0, limit).map(({ job, match, distanceKm }) =>
+      const jobs = ranked.slice(0, limit).map(({ job, match, distanceKm }) =>
         serializeJob(job, {
           distanceKm,
           match,
@@ -420,7 +435,8 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
 
       res.status(200).json({
         jobs,
-        total: scored.length,
+        total: ranked.length,
+        recommendationMeta,
         profileUsed: {
           primarySkill: profile.primarySkill,
           skillsCount: (profile.skills || []).length,
@@ -659,10 +675,30 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
         job.status = patch.status
         if (wasDraft && patch.status === 'active') job.postedAt = new Date()
         if (patch.status === 'closed') {
-          await JobApplication.updateMany(
-            { jobId: job._id, stage: 'hired', completedAt: null },
-            { $set: { completedAt: new Date() } },
-          )
+          const hiredToComplete = await JobApplication.find({
+            jobId: job._id,
+            stage: 'hired',
+            completedAt: null,
+          })
+            .select('workerId')
+            .lean()
+          if (hiredToComplete.length) {
+            await JobApplication.updateMany(
+              { jobId: job._id, stage: 'hired', completedAt: null },
+              { $set: { completedAt: new Date() } },
+            )
+            await Promise.all(
+              hiredToComplete.map((h) =>
+                recordRlEvent({
+                  workerId: h.workerId,
+                  jobId: job._id,
+                  eventType: 'completed',
+                  policy: 'job_completion',
+                  metadata: { category: job.category },
+                }).catch(() => {}),
+              ),
+            )
+          }
         } else if (patch.status === 'active') {
           await JobApplication.updateMany(
             { jobId: job._id, stage: 'hired' },
@@ -750,6 +786,13 @@ export function createJobRouter(_config, { authenticate, requireRole, requireAct
       }
 
       await Job.updateOne({ _id: job._id }, { $inc: { applicantsCount: 1 } })
+      await recordRlEvent({
+        workerId: req.user.id,
+        jobId: job._id,
+        eventType: 'applied',
+        policy: typeof req.body?.policy === 'string' && req.body.policy.trim() ? req.body.policy.trim().slice(0, 40) : 'recommendation',
+        metadata: { category: job.category },
+      }).catch(() => {})
 
       res.status(201).json({
         application: serializeApplication(app, { job: serializeJob(job) }),

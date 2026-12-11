@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { JOB_TYPES, jobsApi } from '@/api/jobs'
+import { rlApi } from '@/api/rl'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -115,6 +116,7 @@ export default function FindJobs() {
     isMockMode ? new Set(workerApplications.map((a) => a.jobId)) : new Set(),
   )
   const [applyingId, setApplyingId] = useState(null)
+  const [dismissedIds, setDismissedIds] = useState(() => new Set())
   const [selectedId, setSelectedId] = useState(null)
   const [detail, setDetail] = useState({ open: false, match: null })
 
@@ -271,6 +273,8 @@ export default function FindJobs() {
         score: job.match?.score ?? null,
         distance: typeof job.distanceKm === 'number' ? job.distanceKm : job.match?.distance ?? null,
         reasons: job.match?.reasons ?? [],
+        policy: job.match?.policy,
+        qValue: job.match?.qValue,
         fraud: job.fraud ?? assessJob(job),
       }))
       const filtered =
@@ -350,7 +354,40 @@ export default function FindJobs() {
     }
   }
 
-  const open = (match) => setDetail({ open: true, match })
+  const open = (match) => {
+    if (!isMockMode && mode === 'recommended') {
+      rlApi
+        .recordEvent({
+          jobId: match.job.id,
+          eventType: 'viewed',
+          policy: match.policy || live.data?.recommendationMeta?.engine || 'double_dqn',
+          rlScore: match.score ?? null,
+        })
+        .catch(() => {})
+    }
+    setDetail({ open: true, match })
+  }
+
+  const handleFeedback = (match, eventType) => {
+    if (eventType === 'dismissed') {
+      setDismissedIds((s) => new Set(s).add(match.job.id))
+    }
+    if (!isMockMode) {
+      rlApi
+        .recordEvent({
+          jobId: match.job.id,
+          eventType,
+          policy: match.policy || live.data?.recommendationMeta?.engine || 'double_dqn',
+          rlScore: match.score ?? null,
+        })
+        .catch(() => {})
+    }
+    if (eventType === 'helpful') {
+      toast({ title: 'Feedback saved', description: 'Thanks! We use this to refine future RL rankings.' })
+    } else if (eventType === 'dismissed') {
+      toast({ title: 'Hidden from recommendations' })
+    }
+  }
 
   const locateMe = () => {
     if (!navigator.geolocation) {
@@ -438,11 +475,18 @@ export default function FindJobs() {
 
       {mode === 'recommended' && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-200 bg-violet-50/70 px-4 py-3 text-sm dark:border-violet-500/25 dark:bg-violet-500/10">
-          <div className="flex items-center gap-2.5 text-violet-900 dark:text-violet-100">
+          <div className="flex flex-wrap items-center gap-2.5 text-violet-900 dark:text-violet-100">
             <Sparkles size={18} className="shrink-0 text-violet-600 dark:text-violet-300" />
             <span>
               Ranked for your profile · update your skills, expected wage & shift preferences anytime to improve matches.
             </span>
+            {!isMockMode && live.data?.recommendationMeta && (
+              <Badge tone={live.data.recommendationMeta.rlUsed ? 'brand' : 'neutral'}>
+                {live.data.recommendationMeta.rlUsed
+                  ? `Adaptive RL (${live.data.recommendationMeta.engine})`
+                  : 'Rule-Based Fallback'}
+              </Badge>
+            )}
           </div>
           <Button size="xs" variant="outline" to="/worker/profile">
             Edit profile
@@ -672,17 +716,20 @@ export default function FindJobs() {
         </Card>
       ) : view === 'list' ? (
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {results.map((r) => (
-            <JobCard
-              key={r.job.id}
-              job={r.job}
-              match={r}
-              applied={applied.has(r.job.id)}
-              applying={applyingId === r.job.id}
-              onApply={() => apply(r.job)}
-              onOpen={() => open(r)}
-            />
-          ))}
+          {results
+            .filter((r) => !dismissedIds.has(r.job.id))
+            .map((r) => (
+              <JobCard
+                key={r.job.id}
+                job={r.job}
+                match={r}
+                applied={applied.has(r.job.id)}
+                applying={applyingId === r.job.id}
+                onApply={() => apply(r.job)}
+                onFeedback={mode === 'recommended' ? (ev) => handleFeedback(r, ev) : undefined}
+                onOpen={() => open(r)}
+              />
+            ))}
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">

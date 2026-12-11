@@ -1,4 +1,4 @@
-import { BadgeCheck, CircleCheck, Clock, MapPin, ShieldAlert, Users, Zap } from 'lucide-react'
+import { BadgeCheck, CircleCheck, Clock, MapPin, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp, Users, Zap } from 'lucide-react'
 import { JOB_TYPE_LABELS } from '@/api/jobs'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -9,7 +9,7 @@ import { useLang } from '@/context/LanguageContext'
 import { cn, formatINR, timeAgo } from '@/lib/utils'
 
 /** Job card used across the worker portal. `match` = { score, distance, reasons, fraud } from the recommender. */
-export default function JobCard({ job, match, applied, applying, onApply, onOpen, className }) {
+export default function JobCard({ job, match, applied, applying, onApply, onOpen, onFeedback, className }) {
   const { t, lang } = useLang()
   const fraud = match?.fraud ?? job.fraud
   const flagged = fraud?.level === 'high'
@@ -101,6 +101,43 @@ export default function JobCard({ job, match, applied, applying, onApply, onOpen
           <span>
             <b>{flagged ? t('job.fraudHigh') : t('job.fraudMedium')}</b> {fraud?.reasons?.[0] || ''}. {t('job.neverPay')}
           </span>
+        </div>
+      )}
+
+      {!flagged && (match?.policy || (match?.reasons && match.reasons.length > 0 && onFeedback)) && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-2/70 px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5 text-ink-2">
+            <Sparkles size={13} className="shrink-0 text-violet-500" />
+            <span className="truncate">{match?.reasons?.[0] || 'Matched by recommendation policy'}</span>
+          </div>
+          {onFeedback && (
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                title="Helpful recommendation"
+                aria-label="Helpful recommendation"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onFeedback('helpful')
+                }}
+                className="rounded-lg p-1 text-muted hover:bg-surface hover:text-emerald-600"
+              >
+                <ThumbsUp size={13} />
+              </button>
+              <button
+                type="button"
+                title="Not interested"
+                aria-label="Not interested"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onFeedback('dismissed')
+                }}
+                className="rounded-lg p-1 text-muted hover:bg-surface hover:text-rose-600"
+              >
+                <ThumbsDown size={13} />
+              </button>
+            </div>
+          )}
         </div>
       )}
 

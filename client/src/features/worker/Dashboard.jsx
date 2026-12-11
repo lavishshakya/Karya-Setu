@@ -18,9 +18,10 @@ import {
 import { applicationsApi } from '@/api/applications'
 import { workHistoryApi } from '@/api/attendance'
 import { jobsApi } from '@/api/jobs'
+import { rlApi } from '@/api/rl'
 import ChartCard, { ChartTooltip } from '@/components/charts/ChartCard'
 import { SERIES, barCursor, barProps, gridProps, xAxisProps, yAxisProps } from '@/components/charts/chartTheme'
-import { StatusBadge } from '@/components/ui/Badge'
+import Badge, { StatusBadge } from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import LoadState from '@/components/ui/LoadState'
@@ -58,6 +59,7 @@ export default function WorkerDashboard() {
     isMockMode ? new Set(workerApplications.map((a) => a.jobId)) : new Set(),
   )
   const [applyingId, setApplyingId] = useState(null)
+  const [dismissedIds, setDismissedIds] = useState(() => new Set())
   const [detail, setDetail] = useState({ open: false, match: null })
   const [liveProfile, setLiveProfile] = useState(null)
 
@@ -95,18 +97,46 @@ export default function WorkerDashboard() {
   // Recommendations the worker hasn't applied to yet.
   const recommendations = useMemo(() => {
     if (!isMockMode) {
-      return (liveRecs.data?.jobs ?? []).map((job) => ({
-        job,
-        score: job.match?.score ?? 0,
-        distance: job.distanceKm ?? job.match?.distance ?? null,
-        reasons: job.match?.reasons ?? [],
-        fraud: job.fraud,
-      }))
+      return (liveRecs.data?.jobs ?? [])
+        .filter((job) => !dismissedIds.has(job.id))
+        .map((job) => ({
+          job,
+          score: job.match?.score ?? 0,
+          distance: job.distanceKm ?? job.match?.distance ?? null,
+          reasons: job.match?.reasons ?? [],
+          policy: job.match?.policy,
+          qValue: job.match?.qValue,
+          fraud: job.fraud,
+        }))
     }
     return recommendJobs(workerProfile, jobs)
-      .filter((r) => !workerApplications.some((a) => a.jobId === r.job.id))
+      .filter((r) => !workerApplications.some((a) => a.jobId === r.job.id) && !dismissedIds.has(r.job.id))
       .slice(0, 3)
-  }, [liveRecs.data])
+  }, [liveRecs.data, dismissedIds])
+
+  const recMeta = liveRecs.data?.recommendationMeta
+
+  const sendFeedback = async (rec, eventType) => {
+    if (eventType === 'dismissed') {
+      setDismissedIds((s) => new Set(s).add(rec.job.id))
+    }
+    if (!isMockMode) {
+      rlApi
+        .recordEvent({
+          jobId: rec.job.id,
+          eventType,
+          policy: rec.policy || recMeta?.engine || 'rule_based',
+          qValue: rec.qValue ?? null,
+          rlScore: rec.score ?? null,
+        })
+        .catch(() => {})
+    }
+    if (eventType === 'helpful') {
+      toast({ title: 'Feedback saved', description: 'Future RL recommendations will prioritize similar jobs.' })
+    } else if (eventType === 'dismissed') {
+      toast({ title: 'Recommendation dismissed', description: 'Showing other matches for your profile.' })
+    }
+  }
 
   const activeProfile = isMockMode ? workerProfile : liveProfile || { ...workerProfile, verification: { phone: Boolean(user.phoneVerified), aadhaar: Boolean(user.verified), skills: false, bank: false, police: 'none' }, rating: 0, reviews: 0, workerId: user.workerId || 'KS-NEW' }
   const [prevMonth, lastMonth] = workerMonthlyEarnings.slice(-2)
@@ -274,9 +304,16 @@ export default function WorkerDashboard() {
       <section>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
-              <Sparkles size={19} className="text-violet-500" /> {t('dash.recommended')}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                <Sparkles size={19} className="text-violet-500" /> {t('dash.recommended')}
+              </h2>
+              {recMeta?.rlUsed ? (
+                <Badge tone="brand">Adaptive RL · {recMeta.engine}</Badge>
+              ) : (
+                !isMockMode && liveRecs.data && <Badge tone="neutral">Rule-Based Engine</Badge>
+              )}
+            </div>
             <p className="text-sm text-muted">{t('dash.recommendedSub')}</p>
           </div>
           <Button variant="ghost" size="sm" iconRight={ArrowRight} to="/worker/jobs">
@@ -304,7 +341,11 @@ export default function WorkerDashboard() {
                 applied={applied.has(r.job.id)}
                 applying={applyingId === r.job.id}
                 onApply={() => apply(r.job)}
-                onOpen={() => setDetail({ open: true, match: r })}
+                onFeedback={(ev) => sendFeedback(r, ev)}
+                onOpen={() => {
+                  sendFeedback(r, 'viewed')
+                  setDetail({ open: true, match: r })
+                }}
               />
             ))}
           </div>

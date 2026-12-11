@@ -11,6 +11,7 @@ import { createAuthRouter } from './routes/authRoutes.js'
 import { createComplaintRouter } from './routes/complaintRoutes.js'
 import { createJobRouter } from './routes/jobRoutes.js'
 import { createPanchayatRouter } from './routes/panchayatRoutes.js'
+import { createRlRouter } from './routes/rlRoutes.js'
 import { createPaymentRouter } from './routes/paymentRoutes.js'
 import { createUserRouter } from './routes/userRoutes.js'
 import { createVerifyRouter } from './routes/verifyRoutes.js'
@@ -68,6 +69,7 @@ export function createApp(config) {
   app.use('/api/complaints', createComplaintRouter(config, auth))
   app.use('/api/admin', createAdminRouter(config, auth))
   app.use('/api/panchayat', createPanchayatRouter(config, auth))
+  app.use('/api/rl', createRlRouter(config, auth))
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'Requested endpoint was not found.'))
