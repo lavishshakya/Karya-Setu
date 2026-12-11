@@ -1,7 +1,16 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { CalendarCheck, Check, ClipboardList, Eye, MessageSquare, Search, Undo2 } from 'lucide-react'
-import { jobsApi } from '@/api/jobs'
+import {
+  CalendarCheck,
+  Check,
+  ClipboardList,
+  Eye,
+  History,
+  MessageSquare,
+  Search,
+  Undo2,
+} from 'lucide-react'
+import { applicationsApi } from '@/api/applications'
 import { StatusBadge } from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -17,16 +26,17 @@ import { assessJob } from '@/features/ai/engine/fraud'
 import { scoreJob } from '@/features/ai/engine/recommend'
 import { isMockMode } from '@/lib/api'
 import { useResource } from '@/lib/useResource'
-import { cn, formatINR, timeAgo } from '@/lib/utils'
+import { cn, formatDate, formatINR, timeAgo } from '@/lib/utils'
 import JobDetail from './JobDetail'
 
-const STAGES = ['applied', 'viewed', 'shortlisted', 'hired']
-const STAGE_LABELS = { applied: 'Applied', viewed: 'Viewed', shortlisted: 'Shortlisted', hired: 'Hired' }
+const STAGES = ['applied', 'shortlisted', 'hired']
+const STAGE_LABELS = { applied: 'Pending', shortlisted: 'Shortlisted', hired: 'Accepted' }
 
 function StageTracker({ stage }) {
-  const current = STAGES.indexOf(stage)
+  const normalized = stage === 'viewed' ? 'applied' : stage
+  const current = STAGES.indexOf(normalized)
   return (
-    <ol className="mt-5 grid grid-cols-4" aria-label="Application progress">
+    <ol className="mt-5 grid grid-cols-3" aria-label="Application progress">
       {STAGES.map((s, i) => {
         const done = i < current || (i === current && s === 'hired')
         const active = i === current
@@ -70,7 +80,7 @@ export default function Applications() {
   const [busy, setBusy] = useState(false)
   const [detail, setDetail] = useState({ open: false, match: null })
 
-  const live = useResource(() => (isMockMode ? Promise.resolve(null) : jobsApi.myApplications()), [])
+  const live = useResource(() => (isMockMode ? Promise.resolve(null) : applicationsApi.list({ limit: 100 })), [])
 
   const items = useMemo(() => {
     if (isMockMode) return mockItems
@@ -79,13 +89,18 @@ export default function Applications() {
 
   const jobFor = (app) => (isMockMode ? jobById[app.jobId] : app.job)
 
-  const groups = {
-    all: items,
-    active: items.filter((a) => ['applied', 'viewed', 'shortlisted'].includes(a.stage)),
-    hired: items.filter((a) => a.stage === 'hired'),
-    closed: items.filter((a) => a.stage === 'rejected'),
-  }
-  const visible = groups[tab]
+  const groups = useMemo(
+    () => ({
+      all: items,
+      pending: items.filter((a) => a.stage === 'applied' || a.stage === 'viewed'),
+      shortlisted: items.filter((a) => a.stage === 'shortlisted'),
+      accepted: items.filter((a) => a.stage === 'hired'),
+      rejected: items.filter((a) => a.stage === 'rejected'),
+      withdrawn: items.filter((a) => a.stage === 'withdrawn'),
+    }),
+    [items],
+  )
+  const visible = groups[tab] ?? groups.all
 
   const openJob = (job) => {
     if (!job) return
@@ -103,9 +118,11 @@ export default function Applications() {
     try {
       const targetJob = jobFor(withdrawing)
       if (isMockMode) {
-        setMockItems((list) => list.filter((a) => a.id !== withdrawing.id))
+        setMockItems((list) =>
+          list.map((a) => (a.id === withdrawing.id ? { ...a, stage: 'withdrawn', withdrawnAt: new Date().toISOString() } : a)),
+        )
       } else {
-        await jobsApi.withdraw(withdrawing.jobId)
+        await applicationsApi.withdraw(withdrawing.id)
         await live.reload()
       }
       toast({ title: 'Application withdrawn', description: targetJob?.title || '' })
@@ -117,15 +134,22 @@ export default function Applications() {
     }
   }
 
+  const canWithdraw = (stage) => ['applied', 'viewed', 'shortlisted'].includes(stage)
+
   return (
     <>
       <PageHeader
         title="My applications"
-        description="Track every job you've applied to, from application to hiring."
+        description="Track every job you've applied to, from pending review to acceptance."
         actions={
-          <Button icon={Search} to="/worker/jobs">
-            Find more jobs
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" icon={History} to="/worker/work-history">
+              Work history
+            </Button>
+            <Button icon={Search} to="/worker/jobs">
+              Find more jobs
+            </Button>
+          </div>
         }
       />
 
@@ -135,9 +159,11 @@ export default function Applications() {
         onChange={setTab}
         tabs={[
           { value: 'all', label: 'All', count: groups.all.length },
-          { value: 'active', label: 'In progress', count: groups.active.length },
-          { value: 'hired', label: 'Hired', count: groups.hired.length },
-          { value: 'closed', label: 'Closed', count: groups.closed.length },
+          { value: 'pending', label: 'Pending', count: groups.pending.length },
+          { value: 'shortlisted', label: 'Shortlisted', count: groups.shortlisted.length },
+          { value: 'accepted', label: 'Accepted', count: groups.accepted.length },
+          { value: 'rejected', label: 'Rejected', count: groups.rejected.length },
+          { value: 'withdrawn', label: 'Withdrawn', count: groups.withdrawn.length },
         ]}
       />
 
@@ -148,7 +174,9 @@ export default function Applications() {
           <EmptyState
             icon={ClipboardList}
             title="Nothing here yet"
-            description="Applications you send will show up here."
+            description={
+              tab === 'all' ? 'Applications you send will show up here.' : `No ${tab} applications right now.`
+            }
             action={<Button to="/worker/jobs">Browse jobs</Button>}
           />
         </Card>
@@ -157,6 +185,7 @@ export default function Applications() {
           {visible.map((app) => {
             const job = jobFor(app)
             if (!job) return null
+            const statusKey = app.status || app.stage
             return (
               <Card key={app.id} className="flex flex-col p-4 sm:p-5">
                 <div className="flex items-start gap-3">
@@ -170,18 +199,29 @@ export default function Applications() {
                       {job.title}
                     </button>
                     <p className="text-sm text-ink-2">
-                      {job.employer.name} · {job.area} · {formatINR(job.wage)}/day
+                      {job.employer?.name || 'Employer'} · {job.area} · {formatINR(job.wage)}/day
                     </p>
                     <p className="mt-0.5 text-xs text-muted">
                       Applied {timeAgo(app.appliedAt)} · updated {timeAgo(app.updatedAt)}
+                      {app.acceptedAt && ` · joined ${formatDate(app.acceptedAt)}`}
                     </p>
                   </div>
-                  <StatusBadge status={app.stage} size="md" />
+                  <StatusBadge status={statusKey} size="md" />
                 </div>
+
+                {app.remarks && (
+                  <p className="mt-3 rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs text-ink-2">
+                    <b className="text-ink">Employer remark:</b> {app.remarks}
+                  </p>
+                )}
 
                 {app.stage === 'rejected' ? (
                   <p className="mt-4 rounded-xl bg-surface-2 px-3.5 py-3 text-sm text-ink-2">
                     The employer filled this role. Similar {job.category.toLowerCase()} jobs are open near you.
+                  </p>
+                ) : app.stage === 'withdrawn' ? (
+                  <p className="mt-4 rounded-xl bg-surface-2 px-3.5 py-3 text-sm text-ink-2">
+                    You withdrew this application{app.withdrawnAt ? ` on ${formatDate(app.withdrawnAt)}` : ''}. You can apply again while the job is active.
                   </p>
                 ) : (
                   <StageTracker stage={app.stage} />
@@ -189,11 +229,16 @@ export default function Applications() {
 
                 <div className="mt-auto flex flex-wrap justify-end gap-2 pt-5">
                   {app.stage === 'hired' && (
-                    <Button size="sm" icon={CalendarCheck} to="/worker/attendance">
-                      Mark attendance
-                    </Button>
+                    <>
+                      <Button size="sm" variant="outline" icon={History} to="/worker/work-history">
+                        Work history
+                      </Button>
+                      <Button size="sm" icon={CalendarCheck} to="/worker/attendance">
+                        My attendance
+                      </Button>
+                    </>
                   )}
-                  {app.stage === 'rejected' ? (
+                  {app.stage === 'rejected' || app.stage === 'withdrawn' ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -207,7 +252,7 @@ export default function Applications() {
                       Message
                     </Button>
                   )}
-                  {['applied', 'viewed', 'shortlisted'].includes(app.stage) && (
+                  {canWithdraw(app.stage) && (
                     <Button size="sm" variant="ghost" icon={Undo2} onClick={() => setWithdrawing(app)}>
                       Withdraw
                     </Button>
@@ -240,7 +285,7 @@ export default function Applications() {
         }
       >
         <p className="text-sm text-ink-2">
-          The employer will no longer see your application. You can apply again while the job is open.
+          Your application status will change to Withdrawn. You can apply again while the job is open.
         </p>
       </Modal>
 
@@ -248,7 +293,7 @@ export default function Applications() {
         open={detail.open}
         job={detail.match?.job}
         match={detail.match}
-        applied
+        applied={detail.match && items.some((a) => a.jobId === detail.match.job.id && a.stage !== 'withdrawn')}
         onApply={() => {}}
         onMessage={() => navigate('/worker/messages')}
         onClose={() => setDetail((d) => ({ ...d, open: false }))}

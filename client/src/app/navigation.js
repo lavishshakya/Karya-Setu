@@ -8,6 +8,7 @@ import {
   Gavel,
   GraduationCap,
   HardHat,
+  History,
   IndianRupee,
   Landmark,
   LayoutDashboard,
@@ -52,6 +53,7 @@ export const navigation = {
         label: 'nav.workPay',
         items: [
           item('/worker/attendance', 'nav.attendance', CalendarCheck),
+          item('/worker/work-history', 'nav.workHistory', History),
           item('/worker/payments', 'nav.payments', Wallet),
           item('/worker/messages', 'nav.messages', MessageSquare, { badge: 3 }),
           item('/worker/complaints', 'nav.complaints', TriangleAlert),

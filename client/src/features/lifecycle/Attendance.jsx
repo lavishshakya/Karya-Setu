@@ -33,7 +33,9 @@ import { useToast } from '@/context/ToastContext'
 import { sites, team } from '@/data/jobs'
 import { buildMonthAttendance, workHistory } from '@/data/lifecycle'
 import { workerById } from '@/data/workers'
+import { isMockMode } from '@/lib/api'
 import { cn, formatDate, formatTime, haversineKm } from '@/lib/utils'
+import LiveAttendance from './live/LiveAttendance'
 
 const SITE = {
   name: 'Sanganer boundary wall',
@@ -548,5 +550,6 @@ function EmployerAttendance() {
 
 export default function Attendance() {
   const { user } = useAuth()
+  if (!isMockMode) return <LiveAttendance />
   return user.role === 'employer' ? <EmployerAttendance /> : <WorkerAttendance />
 }

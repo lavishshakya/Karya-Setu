@@ -17,6 +17,7 @@ const VerifyWorker = lazy(() => import('@/features/worker/VerifyWorker'))
 const WorkerDashboard = lazy(() => import('@/features/worker/Dashboard'))
 const FindJobs = lazy(() => import('@/features/worker/FindJobs'))
 const Applications = lazy(() => import('@/features/worker/Applications'))
+const WorkHistory = lazy(() => import('@/features/worker/WorkHistory'))
 const Profile = lazy(() => import('@/features/worker/Profile'))
 const WorkerId = lazy(() => import('@/features/worker/WorkerId'))
 const ResumeBuilder = lazy(() => import('@/features/worker/ResumeBuilder'))
@@ -80,6 +81,7 @@ export default function App() {
               <Route path="resume" element={<ResumeBuilder />} />
               <Route path="training" element={<Training />} />
               <Route path="attendance" element={<Attendance />} />
+              <Route path="work-history" element={<WorkHistory />} />
               <Route path="payments" element={<Payments />} />
               <Route path="messages" element={<Messages />} />
               <Route path="complaints" element={<Complaints />} />
@@ -95,6 +97,7 @@ export default function App() {
               <Route path="nearby" element={<Nearby />} />
               <Route path="team" element={<Team />} />
               <Route path="attendance" element={<Attendance />} />
+              <Route path="work-history" element={<WorkHistory />} />
               <Route path="payments" element={<Payments />} />
               <Route path="messages" element={<Messages />} />
               <Route path="company" element={<Company />} />

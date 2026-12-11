@@ -18,6 +18,8 @@ import {
   Users,
   Wallet,
 } from 'lucide-react'
+import { applicationsApi } from '@/api/applications'
+import { attendanceApi } from '@/api/attendance'
 import { jobsApi } from '@/api/jobs'
 import ChartCard, { ChartLegend, ChartTooltip } from '@/components/charts/ChartCard'
 import SegmentBar from '@/components/charts/SegmentBar'
@@ -59,11 +61,25 @@ export default function EmployerDashboard() {
     () => (isMockMode ? Promise.resolve(null) : jobsApi.mine({ status: 'active', limit: 20 })),
     [],
   )
+  const liveAppStats = useResource(
+    () => (isMockMode ? Promise.resolve(null) : applicationsApi.stats()),
+    [],
+  )
+  const liveAttSummary = useResource(
+    () => (isMockMode ? Promise.resolve(null) : attendanceApi.summary()),
+    [],
+  )
 
   const activeJobs = isMockMode
     ? employerJobs.filter((j) => j.status === 'active')
     : (liveJobs.data?.jobs ?? [])
-  const newApplicants = candidateApplications.filter((c) => c.stage === 'new').length
+  const newApplicants = isMockMode
+    ? candidateApplications.filter((c) => c.stage === 'new').length
+    : (liveAppStats.data?.stats?.pending ?? 0)
+  const totalLiveApplications = liveAppStats.data?.stats?.total ?? 0
+  const totalLiveHires = liveAppStats.data?.stats?.accepted ?? 0
+  const livePresent = liveAttSummary.data?.summary?.presentDays ?? 0
+  const liveTotalAtt = liveAttSummary.data?.summary?.totalDays ?? 0
   const onSite = team.filter((m) => m.today === 'present' || m.today === 'half').length
   const pending = employerPayroll.filter((p) => p.status === 'pending')
   const payrollDue = pending.reduce((sum, p) => sum + Math.round(p.days * p.rate) - p.advance, 0)
@@ -86,32 +102,53 @@ export default function EmployerDashboard() {
       .slice(0, 3)
   }, [])
 
-  const attendance = [
-    {
-      label: 'Present',
-      value: team.filter((m) => m.today === 'present').length,
-      color: STATUS_COLORS.good,
-      icon: CircleCheck,
-    },
-    {
-      label: 'Half day',
-      value: team.filter((m) => m.today === 'half').length,
-      color: STATUS_COLORS.warning,
-      icon: Clock,
-    },
-    {
-      label: 'Absent',
-      value: team.filter((m) => m.today === 'absent').length,
-      color: STATUS_COLORS.critical,
-      icon: CircleX,
-    },
-    {
-      label: 'On leave',
-      value: team.filter((m) => m.today === 'leave').length,
-      color: 'var(--chart-axis)',
-      icon: CircleDashed,
-    },
-  ]
+  const attendance = isMockMode
+    ? [
+        {
+          label: 'Present',
+          value: team.filter((m) => m.today === 'present').length,
+          color: STATUS_COLORS.good,
+          icon: CircleCheck,
+        },
+        {
+          label: 'Half day',
+          value: team.filter((m) => m.today === 'half').length,
+          color: STATUS_COLORS.warning,
+          icon: Clock,
+        },
+        {
+          label: 'Absent',
+          value: team.filter((m) => m.today === 'absent').length,
+          color: STATUS_COLORS.critical,
+          icon: CircleX,
+        },
+        {
+          label: 'On leave',
+          value: team.filter((m) => m.today === 'leave').length,
+          color: 'var(--chart-axis)',
+          icon: CircleDashed,
+        },
+      ]
+    : [
+        {
+          label: 'Present',
+          value: liveAttSummary.data?.summary?.presentDays ?? 0,
+          color: STATUS_COLORS.good,
+          icon: CircleCheck,
+        },
+        {
+          label: 'Half day',
+          value: liveAttSummary.data?.summary?.halfDays ?? 0,
+          color: STATUS_COLORS.warning,
+          icon: Clock,
+        },
+        {
+          label: 'Absent',
+          value: liveAttSummary.data?.summary?.absentDays ?? 0,
+          color: STATUS_COLORS.critical,
+          icon: CircleX,
+        },
+      ]
 
   return (
     <div className="space-y-6">
@@ -153,18 +190,19 @@ export default function EmployerDashboard() {
           tone="brand"
         />
         <StatTile
-          label={`Applications · ${last.month}`}
-          value={last.applications}
-          delta={Math.round(((last.applications - prev.applications) / prev.applications) * 100)}
-          deltaLabel={`vs ${prev.month}`}
+          label={isMockMode ? `Applications · ${last.month}` : 'Total applications'}
+          value={isMockMode ? last.applications : totalLiveApplications}
+          delta={isMockMode ? Math.round(((last.applications - prev.applications) / prev.applications) * 100) : undefined}
+          deltaLabel={isMockMode ? `vs ${prev.month}` : undefined}
+          footer={isMockMode ? undefined : `${totalLiveHires} accepted`}
           icon={Users}
           tone="sky"
-          trend={employerHiringTrend.map((m) => m.applications)}
+          trend={isMockMode ? employerHiringTrend.map((m) => m.applications) : undefined}
         />
         <StatTile
-          label="On site today"
-          value={`${onSite} / ${team.length}`}
-          footer={`${newApplicants} new applicants to review`}
+          label={isMockMode ? 'On site today' : 'Attendance logged'}
+          value={isMockMode ? `${onSite} / ${team.length}` : `${livePresent} / ${liveTotalAtt}`}
+          footer={`${newApplicants} pending applicants to review`}
           icon={HardHat}
           tone="success"
         />
@@ -213,8 +251,12 @@ export default function EmployerDashboard() {
 
         <Card className="flex flex-col p-5">
           <CardHeader
-            title="On site today"
-            subtitle={`${team.length} workers across 3 sites`}
+            title={isMockMode ? 'On site today' : 'Attendance summary'}
+            subtitle={
+              isMockMode
+                ? `${team.length} workers across 3 sites`
+                : `${liveTotalAtt} total entries logged (${liveAttSummary.data?.summary?.attendanceRate ?? 0}% rate)`
+            }
             action={
               <Button variant="ghost" size="sm" iconRight={ArrowRight} to="/employer/attendance">
                 Roster
@@ -223,23 +265,40 @@ export default function EmployerDashboard() {
           />
           <SegmentBar className="mt-5" segments={attendance} />
           <div className="mt-5 space-y-2 border-t border-line pt-4">
-            {team
-              .filter((m) => m.today === 'absent' || m.today === 'leave')
-              .map((m) => {
-                const w = workerById[m.workerId]
-                return (
-                  <div key={m.workerId} className="flex items-center gap-3">
-                    <Avatar name={w.name} size={32} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-ink">{w.name}</p>
-                      <p className="text-xs text-muted">{m.role}</p>
+            {isMockMode ? (
+              team
+                .filter((m) => m.today === 'absent' || m.today === 'leave')
+                .map((m) => {
+                  const w = workerById[m.workerId]
+                  return (
+                    <div key={m.workerId} className="flex items-center gap-3">
+                      <Avatar name={w.name} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-ink">{w.name}</p>
+                        <p className="text-xs text-muted">{m.role}</p>
+                      </div>
+                      <span className="text-xs font-semibold text-muted">
+                        {m.today === 'absent' ? 'Not checked in' : 'On leave'}
+                      </span>
                     </div>
-                    <span className="text-xs font-semibold text-muted">
-                      {m.today === 'absent' ? 'Not checked in' : 'On leave'}
-                    </span>
+                  )
+                })
+            ) : (liveAttSummary.data?.byWorker ?? []).length === 0 ? (
+              <p className="text-xs text-muted">No attendance records logged yet.</p>
+            ) : (
+              (liveAttSummary.data?.byWorker ?? []).slice(0, 3).map((w) => (
+                <div key={w.workerId} className="flex items-center gap-3">
+                  <Avatar name={w.worker?.name || 'Worker'} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink">{w.worker?.name || 'Worker'}</p>
+                    <p className="text-xs text-muted">{w.worker?.primarySkill || 'Worker'}</p>
                   </div>
-                )
-              })}
+                  <span className="text-xs font-semibold text-muted">
+                    {w.presentDays}/{w.totalDays} days
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </Card>
       </div>

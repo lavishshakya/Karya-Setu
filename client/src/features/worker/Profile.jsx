@@ -378,11 +378,16 @@ function Experience({ profile, savePatch, toast }) {
     <Card className="p-5">
       <CardHeader
         title="Work experience"
-        subtitle="Jobs done through Karya Setu are added automatically"
+        subtitle="Verified Karya Setu jobs appear in your Work History"
         action={
-          <Button size="sm" icon={Plus} onClick={() => setOpen(true)}>
-            Add
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" to="/worker/work-history">
+              Work history
+            </Button>
+            <Button size="sm" icon={Plus} onClick={() => setOpen(true)}>
+              Add
+            </Button>
+          </div>
         }
       />
       <ol className="relative mt-6 space-y-6 border-l-2 border-line pl-6">

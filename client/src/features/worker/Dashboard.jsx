@@ -15,6 +15,8 @@ import {
   Star,
   TrendingUp,
 } from 'lucide-react'
+import { applicationsApi } from '@/api/applications'
+import { workHistoryApi } from '@/api/attendance'
 import { jobsApi } from '@/api/jobs'
 import ChartCard, { ChartTooltip } from '@/components/charts/ChartCard'
 import { SERIES, barCursor, barProps, gridProps, xAxisProps, yAxisProps } from '@/components/charts/chartTheme'
@@ -63,6 +65,14 @@ export default function WorkerDashboard() {
     () => (isMockMode ? Promise.resolve(null) : jobsApi.recommended({ limit: 3, excludeApplied: 'true' })),
     [],
   )
+  const liveApps = useResource(
+    () => (isMockMode ? Promise.resolve(null) : applicationsApi.list({ limit: 100 })),
+    [],
+  )
+  const liveHistory = useResource(
+    () => (isMockMode ? Promise.resolve(null) : workHistoryApi.list()),
+    [],
+  )
 
   useEffect(() => {
     if (isMockMode) return undefined
@@ -101,10 +111,13 @@ export default function WorkerDashboard() {
   const activeProfile = isMockMode ? workerProfile : liveProfile || { ...workerProfile, verification: { phone: Boolean(user.phoneVerified), aadhaar: Boolean(user.verified), skills: false, bank: false, police: 'none' }, rating: 0, reviews: 0, workerId: user.workerId || 'KS-NEW' }
   const [prevMonth, lastMonth] = workerMonthlyEarnings.slice(-2)
   const earningsDelta = Math.round(((lastMonth.earned - prevMonth.earned) / prevMonth.earned) * 100)
-  const activeApps = workerApplications.filter((a) => ['applied', 'viewed', 'shortlisted'].includes(a.stage))
+  const appItems = isMockMode ? workerApplications : (liveApps.data?.applications ?? [])
+  const activeApps = appItems.filter((a) => ['applied', 'viewed', 'shortlisted'].includes(a.stage))
   const verification = Object.entries(activeProfile.verification || workerProfile.verification)
   const strength = Math.round((verification.filter(([, ok]) => ok === true || ok === 'verified').length / verification.length) * 100)
-  const hiredJob = jobById[workerApplications.find((a) => a.stage === 'hired').jobId]
+  const hiredApp = appItems.find((a) => a.stage === 'hired')
+  const hiredJob = isMockMode ? (hiredApp ? jobById[hiredApp.jobId] : null) : hiredApp?.job ?? null
+  const workHistorySummary = liveHistory.data?.summary
 
   const apply = async (job) => {
     if (isMockMode) {
@@ -202,13 +215,25 @@ export default function WorkerDashboard() {
 
           <div className="w-full rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 backdrop-blur lg:w-72">
             <p className="text-xs font-bold tracking-wider text-white/70 uppercase">{t('dash.today')}</p>
-            <p className="mt-1 font-bold">{hiredJob.title}</p>
-            <p className="flex items-center gap-1 text-sm text-white/75">
-              <MapPin size={14} /> {hiredJob.area} · {hiredJob.shift}
-            </p>
-            <Button variant="white" size="sm" icon={CalendarCheck} to="/worker/attendance" className="mt-3 w-full">
-              Check in at site
-            </Button>
+            {hiredJob ? (
+              <>
+                <p className="mt-1 font-bold">{hiredJob.title}</p>
+                <p className="flex items-center gap-1 text-sm text-white/75">
+                  <MapPin size={14} /> {hiredJob.area} · {hiredJob.shift}
+                </p>
+                <Button variant="white" size="sm" icon={CalendarCheck} to="/worker/attendance" className="mt-3 w-full">
+                  My attendance
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="mt-1 font-bold">No active assignment</p>
+                <p className="text-sm text-white/75">Apply to nearby jobs to start working</p>
+                <Button variant="white" size="sm" to="/worker/jobs" className="mt-3 w-full">
+                  Browse jobs
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </section>
@@ -224,16 +249,16 @@ export default function WorkerDashboard() {
           trend={workerMonthlyEarnings.map((m) => m.earned)}
         />
         <StatTile
-          label={`Days worked · ${lastMonth.month}`}
-          value={`${lastMonth.days} days`}
-          footer="of 26 working days"
+          label={isMockMode ? `Days worked · ${lastMonth.month}` : 'Verified days worked'}
+          value={isMockMode ? `${lastMonth.days} days` : `${workHistorySummary?.presentDays ?? 0} days`}
+          footer={isMockMode ? 'of 26 working days' : `${workHistorySummary?.totalJobs ?? 0} accepted jobs`}
           icon={CalendarCheck}
           tone="brand"
         />
         <StatTile
           label="Active applications"
-          value={isMockMode ? activeApps.length : applied.size}
-          footer={isMockMode ? `${activeApps.filter((a) => a.stage === 'shortlisted').length} shortlisted` : 'submitted on Karya Setu'}
+          value={activeApps.length}
+          footer={`${activeApps.filter((a) => a.stage === 'shortlisted').length} shortlisted`}
           icon={ClipboardList}
           tone="sky"
         />
